@@ -18,3 +18,4 @@ desktop.ini
 build/
 dist/
 *.spec
+*.exe

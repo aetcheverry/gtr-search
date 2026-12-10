@@ -38,8 +38,17 @@ What happens to them:
 Run python gtr_search.py -h for the full list. Lookups are cached in gtr_cache_v3.json.
 No registration or API key is needed. GtR allows 10 requests per second; the script
 stays well below that and slows down by itself if it gets HTTP 429 responses.
+
+Use from other programs (the GUI and the MCP connector):
+    args = make_args(terms=[...], funder="all")   # same names as the command-line options
+    run(args)          # search, write the CSV; returns a summary including "rows"
+    collect(args)      # search only, no CSV; returns the records
+    score_rows(rows, keywords, exclude)            # rescore records without API calls
+    data_dir()         # Documents\\GtR Search, shared by the GUI and the connector
+Messages go through log(); set_logger() redirects them. A program that uses stdout
+for something else (the MCP connector) must redirect them, e.g. to stderr.
 """
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 import argparse
 import csv
@@ -87,6 +96,7 @@ EXCLUDE_PHRASES = [
 # the pattern also catches international co-leads and older CoI labels.
 COI_PATTERN = r"co[\s_-]?lead|co[\s_-]?i"
 CACHE_FILE = "gtr_cache_v3.json"
+APP_NAME = "GtR Search"       # name of the shared folder in Documents (see data_dir)
 RETRIES = 4                   # extra attempts after a timeout, HTTP 429 or 5xx
 
 # Pauses (seconds) between requests. GtR allows 10 per second; these keep well below.
@@ -107,7 +117,9 @@ SORTS = ["score", "recent", "ending", "value", "gtr"]
 AMOUNTS = ["lt100k", "100k-1m", "1m-10m", "gte10m"]
 MAX_RESULTS = 10000           # GtR returns at most this many results per query
 
-# Original columns first (unchanged order), newer columns at the end
+# Original columns first (unchanged order), newer columns at the end. Records also carry
+# fields that are not written to the CSV: award_id, lead_org_id, lead_person_id,
+# co_investigator_list (names) and partner_list ([{"name", "region"}]).
 COLUMNS = ["grant_ref", "title", "pi", "co_investigators", "lead_organisation", "department",
            "status", "start", "end", "value_gbp", "category", "funder", "search_term",
            "other_refs", "abstract", "gtr_link",
@@ -115,9 +127,51 @@ COLUMNS = ["grant_ref", "title", "pi", "co_investigators", "lead_organisation", 
            "lead_org_postcode", "lead_org_country", "project_partners"]
 
 
+# ---------------------------------------------------------------- shared folder
+
+def documents_folder():
+    """The user's Documents folder (follows OneDrive redirection on Windows)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            from uuid import UUID
+
+            class GUID(ctypes.Structure):
+                _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
+                            ("Data3", wintypes.WORD), ("Data4", wintypes.BYTE * 8)]
+
+            uid = UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")   # FOLDERID_Documents
+            guid = GUID(uid.time_low, uid.time_mid, uid.time_hi_version,
+                        (wintypes.BYTE * 8).from_buffer_copy(uid.bytes[8:]))
+            path = ctypes.c_wchar_p()
+            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None,
+                                                         ctypes.byref(path)) == 0:
+                folder = path.value
+                ctypes.windll.ole32.CoTaskMemFree(path)
+                return folder
+        except Exception:
+            pass
+    return os.path.join(os.path.expanduser("~"), "Documents")
+
+
+def data_dir(create=True):
+    """Documents\\GtR Search: settings, lookup cache and results shared by the GUI and the
+    MCP connector. The command line keeps using the current folder unless told otherwise."""
+    folder = os.path.join(documents_folder(), APP_NAME)
+    if create:
+        os.makedirs(folder, exist_ok=True)
+    return folder
+
+
+def shared_cache_file():
+    """The lookup cache in the shared folder."""
+    return os.path.join(data_dir(), CACHE_FILE)
+
+
 # ---------------------------------------------------------------- output, stopping
 
-_logger = print               # replaced by the GUI to show messages in its window
+_logger = print               # replaced by the GUI / connector to send messages elsewhere
 _stop = None                  # threading.Event set by the GUI's Stop button
 
 
@@ -126,6 +180,7 @@ class Stopped(Exception):
 
 
 def set_logger(fn):
+    """Send messages to fn(text) instead of printing them; None restores printing."""
     global _logger
     _logger = fn or print
 
@@ -266,16 +321,16 @@ def person_label(name):
 
 
 def award_row(item, term):
-    """One CSV row from an award in the search results."""
+    """One record from an award in the search results."""
     a = item.get("awardListItem") or item          # list entries wrap the award
     value = a.get("totalGrantValue", "")
     if isinstance(value, float) and value.is_integer():
         value = int(value)
     ui = a.get("uiPath") or ""
     return {
-        "_id": a.get("id", ""),
-        "_lead_org_id": a.get("leadOrgId", ""),
-        "_lead_person_id": a.get("leadPersonId", ""),
+        "award_id": a.get("id", ""),
+        "lead_org_id": a.get("leadOrgId", ""),
+        "lead_person_id": a.get("leadPersonId", ""),
         "search_term": term,
         "grant_ref": a.get("grantRefNumber", ""),
         "title": a.get("projectTitle", ""),
@@ -292,6 +347,8 @@ def award_row(item, term):
         "gtr_link": SITE + ui if ui else "",
         "abstract": "", "co_investigators": "", "lead_org_town": "",
         "lead_org_postcode": "", "lead_org_country": "", "project_partners": "",
+        "co_investigator_list": [], "partner_list": [],
+        "score": "", "matched_keywords": "", "new": "",
     }
 
 
@@ -331,6 +388,30 @@ def org_detail(cache, org_id):
             pause(PAUSE_DETAIL)
         return {"postcode": o.get("postcode", ""), "country": o.get("country", "")}
     return cache.get(f"org:{org_id}", lookup) or {}
+
+
+def add_details(r, cache, coi_re, with_coi=True):
+    """Fill a record's abstract, department, partners, co-investigators and lead
+    organisation postcode/country from the (cached) detail lookups. Returns the person
+    link types seen, for diagnostics."""
+    d = award_detail(cache, r["award_id"]) if r.get("award_id") else {}
+    r["abstract"] = d.get("abstract", "")
+    people, orgs = d.get("people") or [], d.get("orgs") or []
+    r["department"] = "; ".join(o["name"] for o in orgs if o["rel"] == "LEAD_RO_DEPARTMENT")
+    r["partner_list"] = [{"name": o["name"], "region": o["region"]}
+                         for o in orgs if o["rel"] == "PROJECT_PARTNER"]
+    r["project_partners"] = "; ".join(
+        p["name"] + (f" ({p['region']})" if p["region"] else "") for p in r["partner_list"])
+    if with_coi:
+        r["co_investigator_list"] = [
+            p["name"] for p in people
+            if p["id"] != r.get("lead_person_id") and (coi_re.search(p["rel"]) or coi_re.search(p["relName"]))]
+        r["co_investigators"] = "; ".join(r["co_investigator_list"])
+    if r.get("lead_org_id"):
+        o = org_detail(cache, r["lead_org_id"])
+        r["lead_org_postcode"] = o.get("postcode", "")
+        r["lead_org_country"] = o.get("country", "")
+    return {f"{p['rel']} ({p['relName']})" for p in people}
 
 
 # ---------------------------------------------------------------- helpers
@@ -391,6 +472,16 @@ def make_scorer(keywords, exclude=()):
     return score
 
 
+def score_rows(rows, keywords=None, exclude=None):
+    """Set score and matched_keywords on each record (in place) from its title and abstract.
+    None means the defaults (DEFAULT_KEYWORDS, EXCLUDE_PHRASES). No API calls."""
+    scorer = make_scorer(DEFAULT_KEYWORDS if keywords is None else keywords,
+                         EXCLUDE_PHRASES if exclude is None else exclude)
+    for r in rows:
+        r["score"], r["matched_keywords"] = scorer(r.get("title", ""), r.get("abstract", ""))
+    return rows
+
+
 def load_known(paths):
     """Grant refs and normalised titles from earlier result files."""
     refs, titles = set(), set()
@@ -405,6 +496,12 @@ def load_known(paths):
                     titles.add(norm_title(row["title"]))
     log(f"Comparing against {len(refs)} grant refs from {len(paths)} earlier file(s).")
     return refs, titles
+
+
+def is_known(r, known):
+    """True if a record's grant ref, other refs or title appear in load_known()'s result."""
+    refs = [r["grant_ref"]] + [x.strip() for x in r.get("other_refs", "").split(";") if x.strip()]
+    return any(x in known[0] for x in refs if x) or norm_title(r["title"]) in known[1]
 
 
 def merge_duplicates(rows):
@@ -429,16 +526,25 @@ def merge_duplicates(rows):
 
 
 def sort_rows(rows, how):
+    def num(v):
+        return v if isinstance(v, (int, float)) else -1
     if how == "score":
-        rows.sort(key=lambda r: (r["score"], r["start"]), reverse=True)
+        rows.sort(key=lambda r: (num(r["score"]), r["start"]), reverse=True)
     elif how == "recent":
         rows.sort(key=lambda r: (r["start"], r["end"]), reverse=True)
     elif how == "ending":
         rows.sort(key=lambda r: (r["end"], r["start"]), reverse=True)
     elif how == "value":
-        rows.sort(key=lambda r: r["value_gbp"] if isinstance(r["value_gbp"], (int, float)) else -1,
-                  reverse=True)
+        rows.sort(key=lambda r: num(r["value_gbp"]), reverse=True)
     # "gtr": keep the order GtR returned
+
+
+def write_csv(rows, outfile):
+    """Write records to a CSV that opens cleanly in Excel. Extra fields are left out."""
+    with open(outfile, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(rows)
 
 
 def build_parser():
@@ -509,8 +615,9 @@ def parse_args():
 
 
 def make_args(**options):
-    """Options for run() without a command line (used by the GUI). Takes the same names as
-    the command-line options, e.g. make_args(terms=[...], funder="all", status="active")."""
+    """Options for run() or collect() without a command line (used by the GUI and the
+    connector). Takes the same names as the command-line options, e.g.
+    make_args(terms=[...], funder="all", status="active"), plus cache_file."""
     args = build_parser().parse_args([])
     for key, value in options.items():
         if not hasattr(args, key) and key not in ("cache_file",):
@@ -541,7 +648,7 @@ def describe_filters(filters):
     return "; ".join(f"{k}={', '.join(v)}" for k, v in shown.items()) or "none"
 
 
-# ---------------------------------------------------------------- main
+# ---------------------------------------------------------------- searching
 
 def search(terms, filters, pages, sortfield):
     global PAGE_SIZE
@@ -581,9 +688,9 @@ def search(terms, filters, pages, sortfield):
             kept = 0
             for item in items:
                 r = award_row(item, term)
-                if not r["_id"] or r["_id"] in seen:
+                if not r["award_id"] or r["award_id"] in seen:
                     continue
-                seen.add(r["_id"])
+                seen.add(r["award_id"])
                 rows.append(r)
                 kept += 1
             total = paging.get("totalSize", "?")
@@ -656,93 +763,61 @@ def _print_progress(i, n, remaining, r):
         f"{r['lead_organisation'] or '?':<22.22} {title}")
 
 
-def run(args, progress=None, stop=None):
-    """Run a search (or a value listing) described by args, from parse_args() or make_args().
-
-    progress(i, n, seconds_left, row) is called after each project's lookups; without it,
-    progress lines are logged. stop is a threading.Event; setting it ends the run early.
-    Returns a dict with "outfile", "saved", "new", "dropped", "stopped" (and "values" for a
-    value listing). Raises FileNotFoundError if a comparison file is missing."""
+def _begin(stop):
+    """Reset per-run state (stop event, rate-limit slowdown, page size)."""
     global _stop, _slow, PAGE_SIZE
     _stop, _slow, PAGE_SIZE = stop, 1.0, PAGE_SIZE_DEFAULT
-    result = {"outfile": None, "saved": 0, "new": None, "dropped": 0, "stopped": False, "values": None}
+
+
+def collect(args, progress=None, stop=None):
+    """Search GtR as described by args (from parse_args() or make_args()) and return the
+    records, without writing a file. args.list_values is ignored; see collect_values().
+
+    Returns {"rows", "terms", "using_defaults", "filters", "dropped", "stopped",
+    "stopped_early", "compared", "person_rels"}. "stopped_early" means Stop came before
+    any project was looked up (rows is then empty). Rows are merged, looked up, scored
+    and marked new/old, in GtR's order (use sort_rows()). Each row has the CSV columns
+    plus award_id, lead_org_id, lead_person_id, co_investigator_list and partner_list.
+    Raises FileNotFoundError if a comparison file is missing."""
+    _begin(stop)
     using_defaults = not args.terms
     terms = args.terms or DEFAULT_TERMS
     filters = build_filters(args)
-
-    if args.list_values:
-        log("Filters:", describe_filters(filters))
-        try:
-            result["values"] = collect_values(terms, filters)
-        except Stopped:
-            log("Stopped.")
-            result["stopped"] = True
-            return result
-        print_values(result["values"], len(terms))
-        return result
-
-    keywords = split_list(args.keywords) if args.keywords else DEFAULT_KEYWORDS
-    exclude = split_list(args.exclude) if args.exclude is not None else EXCLUDE_PHRASES
-    scorer = make_scorer(keywords, exclude) if args.score else None
+    out = {"rows": [], "terms": terms, "using_defaults": using_defaults, "filters": filters,
+           "dropped": 0, "stopped": False, "stopped_early": False, "compared": False,
+           "person_rels": set()}
     known = load_known(args.compare) if args.compare else None
-    if args.out_dir:
-        os.makedirs(args.out_dir, exist_ok=True)
-    outfile = (os.path.join(args.out_dir or "", args.out) if args.out
-               else default_outfile(terms, using_defaults, args.out_dir))
-    cache = Cache(getattr(args, "cache_file", None) or CACHE_FILE, refresh=args.refresh)
-    coi_re = re.compile(COI_PATTERN, re.I)
-
+    out["compared"] = bool(known)
     log("Filters:", describe_filters(filters), f"| fetching by {args.fetch} | sorting by {args.sort}")
 
     try:
         rows = search(terms, filters, args.pages, FETCH_FIELDS[args.fetch])
     except Stopped:
-        log("Stopped before any projects were looked up; no file written.")
-        result["stopped"] = True
-        return result
+        out["stopped"] = out["stopped_early"] = True
+        return out
     if not rows:
-        log("No results. If every request failed, check your internet connection.")
-        return result
+        return out
     rows = merge_duplicates(rows)
 
+    cache = Cache(getattr(args, "cache_file", None) or CACHE_FILE, refresh=args.refresh)
+    coi_re = re.compile(COI_PATTERN, re.I)
     n = len(rows)
     log(f"Looking up abstracts, co-investigators and postcodes for {n} projects..."
         if not args.quick else f"Quick mode: no per-project lookups for {n} projects.")
-    done, dropped, t0, person_rels = [], 0, time.time(), set()
+    done, t0 = [], time.time()
     try:
         for i, r in enumerate(rows, 1):
             check_stop()
-            award_id, org_id, lead_id = r.pop("_id"), r.pop("_lead_org_id"), r.pop("_lead_person_id")
             # Backstop for the year filter (GtR filters by start year already)
             year = r["start"][:4]
             if year.isdigit() and ((args.since and int(year) < args.since) or
                                    (args.until and int(year) > args.until)):
-                dropped += 1
+                out["dropped"] += 1
                 continue
             if not args.quick:
-                d = award_detail(cache, award_id)
-                r["abstract"] = d.get("abstract", "")
-                people, orgs = d.get("people") or [], d.get("orgs") or []
-                person_rels.update(f"{p['rel']} ({p['relName']})" for p in people)
-                r["department"] = "; ".join(o["name"] for o in orgs if o["rel"] == "LEAD_RO_DEPARTMENT")
-                r["project_partners"] = "; ".join(
-                    o["name"] + (f" ({o['region']})" if o["region"] else "")
-                    for o in orgs if o["rel"] == "PROJECT_PARTNER")
-                if not args.no_coi:
-                    r["co_investigators"] = "; ".join(
-                        p["name"] for p in people
-                        if p["id"] != lead_id and (coi_re.search(p["rel"]) or coi_re.search(p["relName"])))
-                if org_id:
-                    o = org_detail(cache, org_id)
-                    r["lead_org_postcode"] = o.get("postcode", "")
-                    r["lead_org_country"] = o.get("country", "")
-            r["score"], r["matched_keywords"] = scorer(r["title"], r["abstract"]) if scorer else ("", "")
+                out["person_rels"] |= add_details(r, cache, coi_re, with_coi=not args.no_coi)
             if known:
-                refs = [r["grant_ref"]] + [x.strip() for x in r["other_refs"].split(";") if x.strip()]
-                is_old = any(x in known[0] for x in refs if x) or norm_title(r["title"]) in known[1]
-                r["new"] = "no" if is_old else "yes"
-            else:
-                r["new"] = ""
+                r["new"] = "no" if is_known(r, known) else "yes"
             done.append(r)
 
             elapsed = time.time() - t0
@@ -754,32 +829,85 @@ def run(args, progress=None, stop=None):
             if i % 25 == 0:
                 cache.save()
     except (KeyboardInterrupt, Stopped):
-        log(f"\nStopped. Saving the {len(done)} projects looked up so far (re-runs reuse the cache).")
-        result["stopped"] = True
+        log(f"\nStopped. Keeping the {len(done)} projects looked up so far (re-runs reuse the cache).")
+        out["stopped"] = True
     finally:
         cache.save()
 
-    sort_rows(done, args.sort)
-    with open(outfile, "w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=COLUMNS, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(done)
+    if args.score:
+        keywords = split_list(args.keywords) if args.keywords else DEFAULT_KEYWORDS
+        exclude = split_list(args.exclude) if args.exclude is not None else EXCLUDE_PHRASES
+        score_rows(done, keywords, exclude)
+    out["rows"] = done
+    return out
 
-    funders = filters.get("funder")
+
+# ---------------------------------------------------------------- main
+
+def run(args, progress=None, stop=None):
+    """Run a search (or a value listing) described by args, from parse_args() or make_args(),
+    and write the CSV.
+
+    progress(i, n, seconds_left, row) is called after each project's lookups; without it,
+    progress lines are logged. stop is a threading.Event; setting it ends the run early.
+    Returns a dict with "outfile", "saved", "new", "dropped", "stopped", "rows" (the records
+    written, in CSV order) and "values" (for a value listing).
+    Raises FileNotFoundError if a comparison file is missing."""
+    result = {"outfile": None, "saved": 0, "new": None, "dropped": 0, "stopped": False,
+              "values": None, "rows": []}
+
+    if args.list_values:
+        _begin(stop)
+        terms = args.terms or DEFAULT_TERMS
+        filters = build_filters(args)
+        log("Filters:", describe_filters(filters))
+        try:
+            result["values"] = collect_values(terms, filters)
+        except Stopped:
+            log("Stopped.")
+            result["stopped"] = True
+            return result
+        print_values(result["values"], len(terms))
+        return result
+
+    if args.compare:                                 # fail before any network calls
+        for path in args.compare:
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"Comparison file not found: {path}")
+    if args.out_dir:
+        os.makedirs(args.out_dir, exist_ok=True)
+
+    got = collect(args, progress=progress, stop=stop)
+    if got["stopped_early"]:
+        log("Stopped before any projects were looked up; no file written.")
+        result["stopped"] = True
+        return result
+    done = got["rows"]
+    if not done and not got["dropped"]:
+        log("No results. If every request failed, check your internet connection.")
+        return result
+
+    outfile = (os.path.join(args.out_dir or "", args.out) if args.out
+               else default_outfile(got["terms"], got["using_defaults"], args.out_dir))
+    sort_rows(done, args.sort)
+    write_csv(done, outfile)
+
+    funders = got["filters"].get("funder")
     msg = f"Saved {len(done)} {', '.join(funders) if funders else 'UKRI'} projects to {outfile}"
-    if dropped:
-        msg += f" ({dropped} dropped by the year check)"
-    if known:
+    if got["dropped"]:
+        msg += f" ({got['dropped']} dropped by the year check)"
+    if got["compared"]:
         result["new"] = sum(r["new"] == "yes" for r in done)
         msg += f"; {result['new']} new since the compared files"
     log(msg + ".")
-    if person_rels and _logger is print:          # diagnostics for the command line only
-        log("  Person link types seen:", ", ".join(sorted(person_rels)))
+    if got["person_rels"] and _logger is print:   # diagnostics for the command line only
+        log("  Person link types seen:", ", ".join(sorted(got["person_rels"])))
     if (_logger is print and not args.quick and not args.no_coi and done
             and not any(r["co_investigators"] for r in done)):
         log("  Note: no co-investigators found. If a co-investigator type is listed above, "
             "adjust COI_PATTERN to match it.")
-    result.update(outfile=outfile, saved=len(done), dropped=dropped)
+    result.update(outfile=outfile, saved=len(done), dropped=got["dropped"], stopped=got["stopped"],
+                  rows=done)
     return result
 
 
