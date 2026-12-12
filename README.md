@@ -8,6 +8,7 @@ It comes in two forms:
 
 - **GtR Search app (Windows)**: a desktop window for people who don't use Python. Download `GtR-Search.exe` from the [Releases](../../releases) page and double-click it; nothing needs installing.
 - **`gtr_search.py`**: the command-line script, described from [Quick start](#quick-start) onwards.
+- **Claude connector (`gtr_mcp.py`)**: lets Claude search GtR for you in Claude Desktop; see [Use with Claude](#use-with-claude).
 
 ## The app
 
@@ -23,6 +24,32 @@ Work through the numbered tabs, then click **Run search**:
 Results are saved as CSV files in `Documents\GtR Search` (changeable at the bottom of the window); **Open results** opens the latest one in Excel. The app also keeps its settings and lookup cache in that folder, so it remembers your last search and later runs are faster. **Stop** is safe: projects looked up so far are saved.
 
 The first time it runs, Windows may show "Windows protected your PC", because the app is not signed by a registered publisher. Click **More info** → **Run anyway**. If your organisation blocks unsigned programs, ask IT to allow it, or run `python gtr_gui.py` instead (needs Python, with `gtr_search.py` in the same folder).
+
+## Use with Claude
+
+`gtr_mcp.py` is a local MCP server: Claude Desktop starts it on your computer, and Claude can then search GtR, refine and rescore the results, read full awards, summarise the landscape (by funder, year, organisation, value), list project partners and companies, and save CSVs. It uses `gtr_search.py` underneath and shares the app's folder (`Documents\GtR Search`) and lookup cache.
+
+Tools: `search_awards`, `refine_results`, `get_awards`, `available_values`, `landscape_stats`, `partner_list`, `export_csv`. Results come back to Claude as compact tables with a short abstract snippet per project; each search is saved as a result set (`r1`, `r2`, ...) for 7 days so Claude can filter, page or rescore it without searching again.
+
+**Setup** (Windows, Python 3.10 or later):
+
+1. In this folder: `pip install -r requirements-mcp.txt`
+2. Quit Claude Desktop from the system tray (right-click the icon, **Quit**).
+3. Run `python add_to_claude_desktop.py`. It finds Claude Desktop's config file (the packaged app keeps it in `%LOCALAPPDATA%\Claude-Data\claude_<id>\`), saves a `.bak` copy and adds a `gtr-search` entry that starts this environment's Python directly. Other servers are kept. `--show` prints the current entries; `--remove` takes the entry out again.
+4. Start Claude Desktop and open a **new** chat that runs on this computer; the GtR tools appear in its tools menu.
+
+If the script can't find the config, pass its path with `--config`. The entry it writes looks like this:
+
+```json
+"gtr-search": {
+  "command": "C:\\Users\\you\\.conda\\envs\\gtr-search\\python.exe",
+  "args": ["C:\\Users\\you\\code\\gtr-search\\gtr_mcp.py"]
+}
+```
+
+Log file, if the tools don't appear: `%LOCALAPPDATA%\Claude\logs\mcp-server-gtr-search.log`.
+
+Limits you can change by asking Claude: rows shown (`limit`, default 30), GtR pages per term (`pages`, default 2, max 10) and new abstract lookups per call (`max_lookups`, default 150; cached projects are free). Projects beyond the lookup cap are listed with their details pending and can be fetched with a follow-up call.
 
 ## Quick start
 
@@ -193,6 +220,9 @@ The file is UTF-8 with a byte-order mark, so Excel opens accented names correctl
 |---|---|
 | `gtr_search.py` | The search script (command line, and the engine behind the app) |
 | `gtr_gui.py` | The desktop window; run with `python gtr_gui.py` (needs `gtr_search.py` in the same folder) |
+| `gtr_mcp.py` | The Claude connector (MCP server); see [Use with Claude](#use-with-claude) |
+| `add_to_claude_desktop.py` | Adds the connector to Claude Desktop's config (Windows) |
+| `requirements-mcp.txt` | The one package the connector needs (`mcp`); the script and app need none |
 
 ## Data licence
 
