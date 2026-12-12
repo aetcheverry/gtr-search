@@ -1,0 +1,881 @@
+% GtR Search – setup and user guide (desktop app, Python script, Claude connector)
+% Compile with pdflatex (run twice for the table of contents).
+\documentclass[11pt,a4paper]{article}
+
+% ---------------------------------------------------------------- packages
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{charter}
+\usepackage[scaled=0.92]{helvet}
+\renewcommand{\ttdefault}{lmtt}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2.3cm,headheight=22pt]{geometry}
+\usepackage[dvipsnames,table]{xcolor}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage{booktabs,tabularx,array,xltabular}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{upquote}
+\usepackage{listings}
+\usepackage[most]{tcolorbox}
+\usepackage{pifont}
+\usepackage{needspace}
+\usepackage[hidelinks]{hyperref}
+
+% ---------------------------------------------------------------- colours
+\definecolor{brand}{HTML}{1F5A73}
+\definecolor{brandlight}{HTML}{E8F1F5}
+\definecolor{accent}{HTML}{C8762B}
+\definecolor{accentlight}{HTML}{FBF1E6}
+\definecolor{okgreen}{HTML}{2E7D4F}
+\definecolor{oklight}{HTML}{EAF5EE}
+\definecolor{codebg}{HTML}{F5F6F8}
+\definecolor{codeframe}{HTML}{C9CED6}
+\definecolor{muted}{HTML}{5B6573}
+
+\hypersetup{colorlinks=true,linkcolor=brand,urlcolor=brand}
+\renewcommand{\arraystretch}{1.25}
+
+% ---------------------------------------------------------------- headings
+\titleformat{\section}{\sffamily\Large\bfseries\color{brand}}{\thesection}{0.8em}{}
+\titleformat{\subsection}{\sffamily\large\bfseries\color{brand}}{\thesubsection}{0.7em}{}
+\titlespacing*{\section}{0pt}{1.6em}{0.7em}
+\titlespacing*{\subsection}{0pt}{1.2em}{0.5em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlist{itemsep=0.25em,topsep=0.3em}
+
+% ---------------------------------------------------------------- header/footer
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\small\color{muted}GtR Search}
+\fancyhead[R]{\sffamily\small\color{muted}Setup and user guide}
+\fancyfoot[C]{\sffamily\small\color{muted}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{codeframe}\leaders\hrule height \headrulewidth\hfill}}
+
+% ---------------------------------------------------------------- code boxes
+\lstset{
+  basicstyle=\ttfamily\small,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  breaklines=true,
+  breakatwhitespace=true,
+  upquote=true,
+  aboveskip=0pt,belowskip=0pt,
+}
+
+% Commands to type in the Anaconda Prompt
+\newtcblisting{cmd}[1][Anaconda Prompt]{
+  enhanced, breakable,
+  listing only,
+  listing options={basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,
+    showstringspaces=false,breaklines=true,breakatwhitespace=true,upquote=true},
+  colback=codebg, colframe=codeframe, boxrule=0.5pt, arc=2pt,
+  left=6pt, right=6pt, top=4pt, bottom=4pt,
+  attach boxed title to top left={xshift=6pt,yshift=-2.2mm},
+  boxed title style={colback=brand, colframe=brand, arc=1.5pt, boxrule=0pt,
+                     left=3pt,right=3pt,top=0.5pt,bottom=0.5pt},
+  coltitle=white, fonttitle=\sffamily\scriptsize\bfseries,
+  title={#1},
+  before skip=0.9em, after skip=0.9em,
+}
+
+% What to type to Claude
+\newtcolorbox{askclaude}{
+  enhanced, breakable,
+  colback=white, colframe=brand, boxrule=0.6pt, arc=2pt,
+  leftrule=3pt,
+  left=8pt, right=8pt, top=4pt, bottom=4pt,
+  fontupper=\itshape,
+  before skip=0.8em, after skip=0.8em,
+}
+
+% Tips, warnings and checks
+\newtcolorbox{tip}[1][Tip]{
+  enhanced, breakable, colback=brandlight, colframe=brandlight, arc=2pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,
+  fonttitle=\sffamily\small\bfseries, coltitle=brand, title={#1},
+  attach title to upper={\quad},
+  before skip=0.8em, after skip=0.8em,
+}
+\newtcolorbox{warn}[1][Important]{
+  enhanced, breakable, colback=accentlight, colframe=accentlight, arc=2pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,
+  fonttitle=\sffamily\small\bfseries, coltitle=accent, title={#1},
+  attach title to upper={\quad},
+  before skip=0.8em, after skip=0.8em,
+}
+\newtcolorbox{okbox}[1][You should see]{
+  enhanced, breakable, colback=oklight, colframe=oklight, arc=2pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,
+  fonttitle=\sffamily\small\bfseries, coltitle=okgreen, title={\ding{51}~#1},
+  attach title to upper={\quad},
+  before skip=0.8em, after skip=0.8em,
+}
+
+% Numbered steps
+\newcounter{stepno}
+\newcommand{\step}[1]{%
+  \refstepcounter{stepno}%
+  \par\vspace{1.4em}%
+  \noindent\begin{tikzpicture}[baseline=(n.base)]
+    \node[circle,fill=brand,text=white,font=\sffamily\bfseries,minimum size=8mm,inner sep=0pt] (n) {\thestepno};
+  \end{tikzpicture}\hspace{0.6em}{\sffamily\Large\bfseries\color{brand}#1}%
+  \addcontentsline{toc}{subsection}{Step \thestepno: #1}%
+  \par\vspace{0.4em}%
+}
+
+\newcommand{\ui}[1]{\textsf{\textbf{#1}}}           % on-screen labels
+\newcommand{\key}[1]{\tikz[baseline=(k.base)]\node[draw=codeframe,fill=codebg,rounded corners=1.5pt,inner sep=1.6pt,font=\sffamily\footnotesize] (k) {#1};}
+\usepackage{url}\urlstyle{tt}\DeclareUrlCommand\fpath{\urlstyle{tt}}
+\newcommand{\usestools}[1]{\par{\sffamily\footnotesize\color{muted}Tools: #1}\par\vspace{-0.2em}}
+
+% ======================================================================
+\begin{document}
+
+% ---------------------------------------------------------------- title page
+\begin{titlepage}
+\thispagestyle{empty}
+\begin{tikzpicture}[remember picture,overlay]
+  \fill[brand] (current page.north west) rectangle ([yshift=-9.5cm]current page.north east);
+  \node[anchor=north west,text=white,font=\sffamily\bfseries\fontsize{30}{36}\selectfont,
+        align=left] at ([xshift=2.3cm,yshift=-3.0cm]current page.north west)
+        {GtR Search};
+  \node[anchor=north west,text=white!85!brand,font=\sffamily\Large,align=left]
+        at ([xshift=2.3cm,yshift=-4.6cm]current page.north west)
+        {Mapping UK research funding from\\Gateway to Research};
+  \node[anchor=north west,text=white!85!brand,font=\sffamily\Large,align=left]
+        at ([xshift=2.3cm,yshift=-6.4cm]current page.north west)
+        {Setup and user guide for Windows};
+  \node[anchor=north west,text=white!75!brand,font=\sffamily\normalsize,align=left]
+        at ([xshift=2.3cm,yshift=-7.6cm]current page.north west)
+        {No previous experience with Python, Anaconda or GitHub needed};
+\end{tikzpicture}
+
+\vspace*{9.2cm}
+
+{\sffamily\large\bfseries\color{brand} What you will be able to do}
+\vspace{0.3em}
+
+Search UKRI's Gateway to Research (\url{https://gtr.ukri.org}), the public record of every
+UK research council and Innovate UK award, and get the results as a spreadsheet:
+\begin{itemize}[leftmargin=1.4em]
+  \item see which funded projects already sit near your topic, for the ``timeliness'' or
+        ``national importance'' part of a proposal;
+  \item find possible academic and industry partners, with their projects, regions and
+        partner organisations;
+  \item rank projects by how well they match your own keywords, and spot new awards since
+        your last search;
+  \item in Claude Desktop, simply ask: ``which active projects combine X and Y, who funds
+        them, and who are the industry partners?''
+\end{itemize}
+
+\vspace{1.2em}
+{\sffamily\large\bfseries\color{brand} Three ways to use it}
+\vspace{0.3em}
+
+\begin{tabularx}{\textwidth}{@{}>{\sffamily\bfseries}p{3.4cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{3.6cm}@{}}
+Desktop app     & A window with tabs and tick boxes. Nothing to install. & Section~2, 5~minutes \\
+Python script   & The same searches from the Anaconda Prompt, with every option. & Sections~3--4, 20~minutes \\
+Claude connector & Claude searches and summarises for you in Claude Desktop. & Sections~3 and 5, 30~minutes \\
+\end{tabularx}
+
+\vfill
+{\sffamily\small\color{muted} Version 1.1 \quad·\quad December 2026 \quad·\quad for GtR Search 1.2.0 (connector 1.1.0)}
+\end{titlepage}
+
+% ---------------------------------------------------------------- contents
+\tableofcontents
+\vspace{1em}
+
+% ======================================================================
+\section{How it works}
+
+All three ways use the same search engine, a small program called \texttt{gtr\_search}.
+It asks Gateway to Research (GtR) for the awards that match your search terms and filters,
+looks up each project's abstract, co-investigators and partners, scores it against your
+keywords and saves the result. GtR is public: no account, password or API key is needed.
+
+\begin{center}
+\begin{tikzpicture}[
+  box/.style={draw=brand,line width=0.8pt,rounded corners=3pt,fill=brandlight,
+              minimum width=3.4cm,minimum height=1.1cm,align=center,font=\sffamily\small},
+  eng/.style={draw=brand,line width=0.8pt,rounded corners=3pt,fill=white,
+              minimum width=3.2cm,minimum height=3.9cm,align=center,font=\sffamily\small},
+  cloud/.style={draw=accent,line width=0.8pt,rounded corners=3pt,fill=accentlight,
+              minimum width=3.2cm,minimum height=1.6cm,align=center,font=\sffamily\small},
+  arr/.style={-{Latex[length=2.2mm]},line width=0.8pt,color=muted},
+  lab/.style={font=\sffamily\scriptsize,color=muted,align=center}]
+  \node[box] (app) {\textbf{Desktop app}\\[1pt]GtR-Search.exe};
+  \node[box,below=0.35cm of app] (cli) {\textbf{Python script}\\[1pt]Anaconda Prompt};
+  \node[box,below=0.35cm of cli] (cd) {\textbf{Claude Desktop}\\[1pt]+ GtR connector};
+  \node[eng,right=1.6cm of cli] (eng) {\textbf{gtr\_search}\\[3pt]search, merge,\\look up details,\\score, save};
+  \node[cloud,right=1.8cm of eng] (gtr) {\textbf{Gateway to}\\\textbf{Research}\\[1pt]gtr.ukri.org};
+  \foreach \n in {app,cli,cd} \draw[arr] (\n.east) -- (\n.east -| eng.west);
+  \draw[arr] ([yshift=3pt]eng.east) -- node[above,lab]{searches} ([yshift=3pt]gtr.west);
+  \draw[arr] ([yshift=-3pt]gtr.west) -- node[below,lab]{awards} ([yshift=-3pt]eng.east);
+  \draw[dashed,color=codeframe,rounded corners=4pt]
+        ([xshift=-4mm,yshift=6mm]app.north west) rectangle ([xshift=4mm,yshift=-6mm]eng.south east |- cd.south);
+  \node[lab,anchor=south west] at ([xshift=-4mm,yshift=6mm]app.north west) {your laptop};
+\end{tikzpicture}
+\end{center}
+
+\textbf{Which one should I use?}
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Just want a spreadsheet of projects?} Use the desktop app (Section~2).
+        Nothing else in this guide is needed.
+  \item \textbf{Want to repeat searches with exact settings, or try many terms quickly?}
+        Install the Python script (Sections~3 and~4).
+  \item \textbf{Want Claude to search, filter, summarise the landscape and list partners for
+        you?} Install the script and then the Claude connector (Sections~3 and~5).
+\end{itemize}
+
+\begin{tcolorbox}[colback=brandlight,colframe=brandlight,arc=2pt,left=10pt,right=10pt,top=8pt,bottom=8pt]
+\sffamily\small
+\textbf{\color{brand}About the software.} GtR Search lives in the public GitHub repository
+\fpath{aetcheverry/gtr-search}. It runs entirely on your laptop and talks only to
+Gateway to Research. GtR data are published by UKRI under the Open Government Licence
+v3.0. Questions and problems: Alvaro Etcheverry-Berrios.
+\end{tcolorbox}
+
+\begin{tip}[Typing commands]
+Sections~3 to 5 involve typing commands into a black window called the \ui{Anaconda Prompt}.
+Commands are shown in grey boxes like the one below. Type them exactly, or copy and paste
+them (right-click in the window to paste), then press \key{Enter}. Wait for one command to
+finish (the prompt returns) before typing the next.
+\end{tip}
+
+\begin{cmd}[Example]
+conda --version
+\end{cmd}
+
+% ======================================================================
+\section{The desktop app}
+
+The app is a single file, \texttt{GtR-Search.exe}. It needs no Python and no installation.
+
+\step{Download the app}
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item Go to \url{https://github.com/aetcheverry/gtr-search/releases/latest}. No GitHub
+        account is needed.
+  \item Under \ui{Assets}, click \ui{GtR-Search.exe}. It downloads to your
+        \fpath{Downloads} folder.
+  \item Move it somewhere convenient, for example your Desktop, and double-click it.
+\end{enumerate}
+
+\begin{warn}[``Windows protected your PC'']
+The first time, Windows may show this blue message, because the app is not signed by a
+registered publisher. Click \ui{More info} and then \ui{Run anyway}. If your laptop does
+not allow unsigned programs, follow Sections~3 and~4 instead and start the same window with
+\texttt{python gtr\_gui.py}.
+\end{warn}
+
+\step{Run a search}
+
+Work through the numbered tabs, then click \ui{Run search} at the bottom.
+\begin{enumerate}[leftmargin=1.6em]
+  \item \ui{1 Search terms}: one term per line. Short phrases of two or three words work
+        best, for example \texttt{exoplanet atmospheres} and \texttt{radio telescope}, or
+        \texttt{housing affordability} and \texttt{youth unemployment}. Each line is
+        searched separately.
+  \item \ui{2 Filters}: funders (all funders unless you tick some), project status, start
+        years, region, award type and value. Leave a group empty for no limit. Innovate UK
+        projects are company-led, which helps when looking for industry partners.
+  \item \ui{3 Options}: what to fetch first, pages per term (2 is plenty), sort order, and
+        earlier result files to compare against.
+  \item \ui{4 Scoring}: keywords used to rank the results, one per line, for example
+        \texttt{exoplanet}, \texttt{spectroscopy}, \texttt{atmosphere}. If you leave the box
+        empty, the words of your search terms are used. Phrases in \ui{Ignore these phrases}
+        are removed before scoring, so that, say, \texttt{star rating} does not count for
+        \texttt{star}.
+\end{enumerate}
+
+\begin{okbox}
+A progress bar with the project being looked up, then \texttt{Saved \ldots\ projects to
+gtr\_2026-12-14\_exoplanet-atmospheres-plus1.csv}. \ui{Open results} opens it in Excel.
+\end{okbox}
+
+\begin{tip}[Where things are kept]
+Results, settings and a lookup cache go to \texttt{Documents\textbackslash GtR~Search} (change the results
+folder at the bottom of the window). On many university laptops Documents is inside
+OneDrive, so this folder syncs too. The first search on a topic is the slowest: every
+project is looked up once and remembered, so later searches are much faster.
+\end{tip}
+
+\textbf{Other buttons.} \ui{Show available values} lists the funders, award types and
+regions GtR has for your terms and filters, with counts, without saving anything; use it to
+check spellings. \ui{Stop} is safe: projects looked up so far are saved. The \ui{Help} tab
+explains every option.
+
+\textbf{Updating.} When a newer version exists, the app says so at the bottom of the window
+when it starts, with a \ui{Download} button that opens the release page. Download
+\texttt{GtR-Search.exe} again and replace the old file. The app's version is shown in its
+title bar.
+
+% ======================================================================
+\section{Installing with Anaconda}
+
+This section is needed for the Python script and the Claude connector. It installs Python,
+\texttt{git} (to download the code and keep it up to date) and GtR Search itself. No GitHub
+account is needed: the repository is public.
+
+\step{Open Anaconda}
+
+Anaconda provides Python and the \texttt{conda} tool, which keeps GtR Search in its own tidy
+space (an \emph{environment}) so it cannot interfere with anything else.
+
+\textbf{Check whether you already have it.} Open the Start menu and type
+\ui{Anaconda Prompt}. If it appears, open it and go straight to the check below.
+
+\textbf{If it is not installed:}
+\begin{itemize}[leftmargin=1.6em]
+  \item On a university laptop, install \ui{Anaconda} from the university's software
+        portal (Software Center or Company Portal). This needs no administrator rights.
+  \item On your own laptop, download the Windows installer from
+        \url{https://www.anaconda.com/download}, choose \ui{Just Me (recommended)} and keep
+        the default options. Do \emph{not} tick any option that adds Anaconda to the PATH.
+\end{itemize}
+
+When you open the \ui{Anaconda Prompt}, a black window appears.
+
+\begin{okbox}
+A line ending in \texttt{>} that starts with \texttt{(base)}, for example
+\texttt{(base) C:\textbackslash Users\textbackslash yourname>}. Type the command below; it
+should print a version number such as \texttt{conda 26.5.3}.
+\end{okbox}
+
+\begin{cmd}
+conda --version
+\end{cmd}
+
+\begin{tip}[Not the same as Anaconda Navigator]
+Anaconda also installs a program with windows and buttons called \ui{Anaconda Navigator}.
+This guide does not use it: everything happens in the \ui{Anaconda Prompt}.
+\end{tip}
+
+% ----------------------------------------------------------------------
+\step{Create the GtR Search environment}
+
+This creates a space called \texttt{gtr-search} with Python 3.12 and \texttt{git}. Type it
+as one line:
+
+\begin{cmd}
+conda create -n gtr-search -c conda-forge --override-channels python=3.12 git -y
+\end{cmd}
+
+The \texttt{-c conda-forge -{}-override-channels} part takes everything from the free
+community package channel and avoids being asked to accept Anaconda's channel terms halfway
+through. This takes a few minutes. When the prompt returns, switch into the new
+environment:
+
+\begin{cmd}
+conda activate gtr-search
+\end{cmd}
+
+\begin{okbox}
+The start of the line changes from \texttt{(base)} to \texttt{(gtr-search)}. Checking the
+two tools should print two version numbers:
+\end{okbox}
+
+\begin{cmd}
+python --version
+git --version
+\end{cmd}
+
+\begin{warn}[Every time you open a new Anaconda Prompt]
+It starts in \texttt{(base)}. Run \texttt{conda activate gtr-search} first. If a command
+such as \texttt{git} is ``not recognised'', or Python says it cannot find a module, this is
+almost always the reason.
+\end{warn}
+
+% ----------------------------------------------------------------------
+\step{Download GtR Search}
+
+This creates a \texttt{code} folder in your user folder and downloads GtR Search into it:
+
+\begin{cmd}
+mkdir %USERPROFILE%\code
+cd %USERPROFILE%\code
+git clone https://github.com/aetcheverry/gtr-search.git
+cd gtr-search
+\end{cmd}
+
+If \texttt{mkdir} says the folder already exists, that is fine. Check that it worked:
+
+\begin{cmd}
+python gtr_search.py -h
+\end{cmd}
+
+\begin{okbox}
+A help text starting \texttt{usage: gtr\_search.py [-h] [-{}-funder FUNDER] \ldots}
+\end{okbox}
+
+\begin{tip}[Why not OneDrive?]
+Keep this folder outside OneDrive. OneDrive syncing can corrupt the hidden files that
+\texttt{git} uses, and can make files ``cloud only'' so that the connector fails to start.
+\end{tip}
+
+% ======================================================================
+\section{Using the Python script}
+
+Open the \ui{Anaconda Prompt} and go to the GtR Search folder first, every time:
+
+\begin{cmd}
+conda activate gtr-search
+cd %USERPROFILE%\code\gtr-search
+\end{cmd}
+
+\subsection*{Your first search}
+
+Each term in double quotes is searched separately; the results are combined, joint grants
+(the same project at several universities) are merged into one row, and each project is
+scored against your keywords. Results go to your Downloads folder here:
+
+\begin{cmd}
+python gtr_search.py "exoplanet atmospheres" "radio telescope" --since 2019 --keywords "exoplanet,spectroscopy,atmosphere,telescope,instrumentation" --out-dir "%USERPROFILE%\Downloads"
+\end{cmd}
+
+\begin{okbox}
+One line per page of results (\texttt{'exoplanet atmospheres' page 1: 100 projects \ldots}),
+a progress line for each project looked up, and finally \texttt{Saved \ldots\ projects to
+\ldots\textbackslash Downloads\textbackslash gtr\_2026-12-14\_exoplanet-atmospheres-plus1.csv}.
+\end{okbox}
+
+\begin{tip}[Keywords]
+Each keyword scores 2 points if it is in a project's title and 1 if it is in the abstract
+(whole words, plurals included), and rows are sorted best first. Without
+\texttt{-{}-keywords}, the words of your search terms are used. \texttt{-{}-no-score} keeps
+GtR's own order instead.
+\end{tip}
+
+\begin{tip}[Search terms]
+At least one search term is needed. GtR matches the words of each term quite strictly, so
+several short terms (two or three words) find more than one long term. No AND, OR or
+wildcards are needed. The first search on a topic takes a while (about half a second per
+project); later searches reuse the lookups and are much faster. Stopping with
+\key{Ctrl}+\key{C} is safe: the projects done so far are saved.
+\end{tip}
+
+\subsection*{More examples}
+
+\textbf{Check spellings and counts first, without saving anything}, for example which
+funders, award types and regions occur for your terms:
+\begin{cmd}
+python gtr_search.py "housing affordability" "private rented sector" --list-values
+\end{cmd}
+
+\textbf{Social sciences: ESRC projects still running}, ranked by your keywords:
+\begin{cmd}
+python gtr_search.py "housing affordability" "youth unemployment" --funder ESRC --status active --keywords "housing,rent,affordability,inequality,policy" --out-dir "%USERPROFILE%\Downloads"
+\end{cmd}
+
+\textbf{Industry partners: active Innovate UK projects in the South West, newest first}:
+\begin{cmd}
+python gtr_search.py "earth observation" "satellite imaging" --funder "Innovate UK" --region "South West" --status active --sort recent --no-score --out-dir "%USERPROFILE%\Downloads"
+\end{cmd}
+
+\textbf{Fellowships in a field}:
+\begin{cmd}
+python gtr_search.py "dark matter" "gravitational waves" --category "Fellowship" --keywords "dark matter,gravitational wave,cosmology,detector" --out-dir "%USERPROFILE%\Downloads"
+\end{cmd}
+
+\textbf{What is new since an earlier search}: adds a \texttt{new} column (yes/no):
+\begin{cmd}
+python gtr_search.py "exoplanet atmospheres" "radio telescope" --since 2019 --compare "%USERPROFILE%\Downloads\gtr_2026-12-14_exoplanet-atmospheres-plus1.csv" --out-dir "%USERPROFILE%\Downloads"
+\end{cmd}
+
+\textbf{A quick look}, titles only, in seconds (no abstracts, co-investigators or scores):
+\begin{cmd}
+python gtr_search.py "offshore wind" --funder "EPSRC,Innovate UK" --amount "1m-10m,gte10m" --quick --out-dir "%USERPROFILE%\Downloads"
+\end{cmd}
+
+\Needspace{12\baselineskip}
+\subsection*{Options}
+
+Put lists in double quotes and separate the items with commas. Several values in one option
+mean ``any of these''; different options combine as ``all of these''. Values are
+case-sensitive: type them as shown, or as \texttt{-{}-list-values} prints them.
+
+\rowcolors{2}{white}{codebg}
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\sffamily\bfseries Option & \sffamily\bfseries What it does \\
+\midrule
+\endhead
+\texttt{-{}-funder LIST} & Funders, e.g. \texttt{"ESRC,Innovate UK"}. Default: all funders. Values include AHRC, BBSRC, EPSRC, ESRC, Innovate UK, MRC, NERC, STFC, Research England, Horizon Europe Guarantee. \\
+\texttt{-{}-status S} & \texttt{active}, \texttt{closed} or \texttt{both} (default). \\
+\texttt{-{}-since} / \texttt{-{}-until YEAR} & Projects starting in or after / in or before a year. \\
+\texttt{-{}-region LIST} & Region of the lead organisation: North East, North West, Yorkshire and the Humber, East Midlands, West Midlands, East of England, London, South East, South West, Wales, Scotland, Northern Ireland, Channel Islands, Non-UK, Unknown. \\
+\texttt{-{}-category LIST} & Award type, e.g. \texttt{"Research Grant,Fellowship"}; others include Training Grant, Studentship, Collaborative R\&D. \\
+\texttt{-{}-amount LIST} & Value bands: \texttt{lt100k}, \texttt{100k-1m}, \texttt{1m-10m}, \texttt{gte10m}. \\
+\texttt{-{}-fetch F} & What GtR returns first: \texttt{relevance} (default), \texttt{recent}, \texttt{ending}, \texttt{value}. \\
+\texttt{-{}-pages N} & Pages per term, 100 projects each (default 2). \\
+\texttt{-{}-keywords LIST} & Keywords for the score: 2 points if in the title, 1 if in the abstract; whole words, plurals included. Default: the words of your search terms. \\
+\texttt{-{}-exclude LIST} & Phrases ignored before scoring, e.g. \texttt{"star rating,red giant"}. \\
+\texttt{-{}-no-score} & No scoring; keeps GtR's own order. \\
+\texttt{-{}-sort S} & Order of rows: \texttt{score}, \texttt{recent}, \texttt{ending}, \texttt{value} or \texttt{gtr}. \\
+\texttt{-{}-quick} & Skip the per-project lookups (no abstracts, co-investigators, scores). \\
+\texttt{-{}-no-coi} & Leave out co-investigators. \\
+\texttt{-{}-compare FILES} & Earlier result files; adds a \texttt{new} column. \\
+\texttt{-{}-out-dir FOLDER} & Folder for the CSV. Default: the current folder (\fpath{code\gtr-search}). \\
+\texttt{-{}-out FILE} & File name instead of the automatic dated name. \\
+\texttt{-{}-refresh} & Look everything up again instead of using saved lookups. \\
+\texttt{-{}-list-values} & Show funders, categories, regions etc.\ with counts, then stop. \\
+\texttt{-{}-version} & Show the installed version and whether a newer one exists. \\
+\texttt{-{}-no-update-check} & Skip the once-a-day check for a newer version. \\
+\bottomrule
+\end{xltabular}
+
+\subsection*{The results file}
+
+A CSV that opens in Excel, one row per project, with these columns: grant reference, title,
+lead person (\texttt{pi}), co-investigators, lead organisation and department, status, start
+and end dates, value in pounds, award type, funder, the search term(s) that found it, other
+grant references of a joint grant, abstract, link to the GtR page, keyword score and matched
+keywords, \texttt{new} (with \texttt{-{}-compare}), lead organisation region, postcode and
+country, and project partners. Existing files are never overwritten.
+
+\begin{tip}[Good to know]
+PhD studentships have numeric references, no lead person and no value. Some GtR records
+list no co-investigators even when the grant had them. \texttt{python gtr\_gui.py} opens the
+desktop app's window from the same folder, if you prefer it. Once a day the script checks
+GitHub for a newer version and, if there is one, says so at the end of a run (it sends
+nothing about you or your searches). If you repeat the same terms or keywords often, they can
+be saved as your own defaults in a small file; see ``Your own defaults'' in the README on
+GitHub.
+\end{tip}
+
+% ======================================================================
+\section{The Claude connector}
+
+The connector lets Claude in Claude Desktop use GtR Search directly: you ask in plain
+English, Claude searches, narrows the results, reads abstracts, summarises the landscape
+and lists partners, and saves a spreadsheet when you ask. Section~3 (Steps~3 to~5) must be done first.
+
+\step{Install the connector}
+
+In the Anaconda Prompt:
+
+\begin{cmd}
+conda activate gtr-search
+cd %USERPROFILE%\code\gtr-search
+pip install -r requirements-mcp.txt
+\end{cmd}
+
+\begin{okbox}
+\texttt{Successfully installed \ldots\ mcp-\ldots} (with several other packages).
+\end{okbox}
+
+% ----------------------------------------------------------------------
+\step{Connect Claude Desktop}
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item If you do not have it yet, install Claude Desktop from \url{https://claude.ai/download}
+        and sign in.
+  \item Open Claude Desktop once, then \textbf{quit it completely}: right-click its icon
+        in the system tray (next to the clock) and choose \ui{Quit}. Closing the window is
+        not enough.
+  \item In the Anaconda Prompt, still in the \texttt{gtr-search} folder, run (one line):
+\end{enumerate}
+
+\begin{cmd}
+python add_to_claude_desktop.py --export-dir "%USERPROFILE%\Downloads"
+\end{cmd}
+
+The script finds Claude Desktop's settings file, saves a backup copy next to it
+(\texttt{.bak}) and adds GtR Search, pointing Claude Desktop straight at the Python inside
+the \texttt{gtr-search} environment. Other connectors you already have are kept.
+
+\begin{okbox}
+\texttt{Added 'gtr-search' in \ldots claude\_desktop\_config.json}, the command it will use,
+and \texttt{CSV exports: C:\textbackslash Users\textbackslash yourname\textbackslash Downloads}.
+\end{okbox}
+
+\textbf{The export folder.} \texttt{-{}-export-dir} sets where Claude saves spreadsheets
+unless you name another folder in the chat. Downloads is a sensible start; any folder works,
+and it is created if needed. To change it later, run the same command with another folder
+(quit Claude Desktop first). To have Claude ask you each time instead, run it with
+\texttt{-{}-no-export-dir}. To see the current settings: \texttt{python
+add\_to\_claude\_desktop.py -{}-show}.
+
+Now start Claude Desktop again.
+
+% ----------------------------------------------------------------------
+\step{First chat and permissions}
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item Start a \textbf{new chat that runs on this computer}. Chats that run in the cloud
+        cannot see programs on your laptop.
+  \item Ask something simple:
+\end{enumerate}
+
+\begin{askclaude}
+Which GtR tools do you have? Then search GtR for ``exoplanet atmospheres'' and ``radio
+telescope'', since 2019, and show me the top 10.
+\end{askclaude}
+
+The first request takes a few seconds while the connector starts, and the first search on
+a topic can take a minute or two while abstracts are looked up. Claude asks permission to
+use each tool the first time.
+
+\textbf{What the approval box shows.} The tool's name (for example \ui{Save search as
+spreadsheet}) and the details Claude passes to it. The first detail, \texttt{purpose}, is a
+plain sentence saying what will happen, for example ``Save your exoplanet search (search 3,
+46 projects) as a spreadsheet in Downloads''. If it does not match what you asked for,
+choose \ui{Deny} and tell Claude what you meant.
+
+\begin{okbox}[It worked if]
+Claude lists nine tools, then shows a ranked table of projects with reference, title, lead
+person, organisation, dates, value and score, and a short extract of each abstract.
+\end{okbox}
+
+\subsection*{Recommended permission settings}
+
+Each tool can be set to \ui{Always allow} or \ui{Needs approval}, either when Claude first
+asks, or at any time in Claude Desktop under \ui{Settings} $\rightarrow$ \ui{Plugins}: look
+for \ui{gtr-search (local dev)}.
+
+\begin{center}
+\rowcolors{2}{white}{codebg}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.0cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}p{4.6cm}@{}}
+\toprule
+\sffamily\bfseries Setting & \sffamily\bfseries Tools & \sffamily\bfseries Why \\
+\midrule
+\textbf{Always allow} &
+Search GtR; Narrow or re-rank a saved search; Read full project records; Count projects by funder, type and region; Summarise a saved search; List partner organisations; List saved searches; Check for updates &
+Only read public GtR data. They keep their own cache and search results in
+\texttt{Documents\textbackslash GtR~Search}. \\
+\textbf{Needs approval} &
+Save search as spreadsheet &
+Writes a file; the prompt says which search and which folder. \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Nothing in the connector deletes, sends or changes anything outside its own folder.
+
+% ======================================================================
+\section{What you can ask Claude: examples}
+
+Talk to Claude normally, in a chat that runs on this computer. You never need to name the
+tools: describe what you want and Claude picks them. The tool names are listed so you
+recognise them in approval prompts.
+
+\textbf{Saved searches.} Each search is saved for 7 days and numbered: search 1, search 2,
+and so on. Narrowing a search (for example, dropping studentships) saves the result as a new
+number, and Claude says which search it came from. You never need the numbers: ``that
+list'', ``the refined list'' or ``the exoplanet search'' work too, and when you say nothing,
+Claude uses the latest search. To see them all, ask ``list my GtR searches''.
+
+\Needspace{8\baselineskip}\subsection*{Search}
+\usestools{Search GtR; Count projects by funder, type and region}
+\begin{askclaude}
+Search GtR for ``exoplanet atmospheres'', ``transit spectroscopy'' and ``radio telescope'',
+STFC and EPSRC, active projects only. Rank them with my keywords: exoplanet, spectroscopy,
+atmosphere, instrumentation.
+\end{askclaude}
+\begin{askclaude}
+Before searching, check how many projects GtR has for ``loneliness'' and ``older people'' by
+funder and region.
+\end{askclaude}
+\begin{askclaude}
+Same search, but go 5 pages deep and look up all the abstracts.
+\end{askclaude}
+
+\Needspace{8\baselineskip}\subsection*{Narrow and rank}
+\usestools{Narrow or re-rank a saved search; List saved searches}
+\begin{askclaude}
+Drop the studentships, keep projects starting from 2021, and show only those that mention
+``machine learning''.
+\end{askclaude}
+\begin{askclaude}
+Go back to the housing search and rank it with these keywords instead: housing, rent,
+homelessness, local authority.
+\end{askclaude}
+\begin{askclaude}
+Show the next 30.
+\end{askclaude}
+\begin{askclaude}
+List my GtR searches.
+\end{askclaude}
+
+\Needspace{8\baselineskip}\subsection*{Read projects}
+\usestools{Read full project records}
+\begin{askclaude}
+Give me the full records, with abstracts and partners, of the top two projects.
+\end{askclaude}
+\begin{askclaude}
+Read the abstracts of the top five and tell me which overlap most with my proposal: [paste
+a paragraph].
+\end{askclaude}
+
+\Needspace{8\baselineskip}\subsection*{Summarise the landscape}
+\usestools{Summarise a saved search}
+\begin{askclaude}
+Summarise the refined list by funder, start year and organisation, counting only
+projects scoring 4 or more.
+\end{askclaude}
+\begin{askclaude}
+Draft two sentences for my case for support on how much UKRI has funded in this area since
+2019 and where the gap is.
+\end{askclaude}
+
+\Needspace{8\baselineskip}\subsection*{Find partners}
+\usestools{List partner organisations; Search GtR}
+\begin{askclaude}
+List the companies that partner on or lead the relevant projects (score 5 or more), with the
+projects they appear on.
+\end{askclaude}
+\begin{askclaude}
+Find active Innovate UK projects on earth observation led by companies in the South West.
+\end{askclaude}
+
+\Needspace{8\baselineskip}\subsection*{Save a spreadsheet}
+\usestools{Save search as spreadsheet}
+\begin{askclaude}
+Save the refined list as a spreadsheet.
+\end{askclaude}
+\begin{askclaude}
+Save search 2 to C:\textbackslash Users\textbackslash yourname\textbackslash
+Documents\textbackslash Grants instead.
+\end{askclaude}
+
+\Needspace{8\baselineskip}\subsection*{Check the version}
+\usestools{Check for updates}
+\begin{askclaude}
+Is GtR Search up to date?
+\end{askclaude}
+
+\Needspace{8\baselineskip}\subsection*{Good habits}
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Give your own keywords.} Without them, results are ranked by the words of the
+        search terms, which is a reasonable start; a few well-chosen keywords rank better.
+  \item \textbf{Several short terms} find more than one long one. Searching all funders (the
+        default) also finds cross-council schemes such as Future Leaders Fellowships.
+  \item \textbf{Check what matters.} Claude's summaries come from GtR records, which can be
+        incomplete (missing co-investigators, studentships without values). Open the GtR
+        link of any project you cite.
+  \item \textbf{Shell commands.} Claude sometimes offers to run a command on your laptop.
+        Approve it only if the whole command is visible and you understand it. Usually you
+        can simply reply ``use the GtR tools for this''.
+\end{itemize}
+
+% ======================================================================
+\Needspace{10\baselineskip}\section{Keeping it up to date}
+
+\textbf{How you find out.} Each part checks GitHub at most once a day for a newer release
+(it sends nothing about you or your searches) and tells you if there is one:
+\begin{itemize}[leftmargin=1.4em]
+  \item \textbf{Desktop app:} a notice at the bottom of the window, with a \ui{Download}
+        button;
+  \item \textbf{Python script:} a line at the end of a run, and on request with
+        \texttt{python gtr\_search.py -{}-version};
+  \item \textbf{Claude connector:} ask ``Is GtR Search up to date?''. Claude also mentions a
+        newer version once per session. It says \emph{restart needed} if you have updated the
+        files but Claude Desktop is still running the old version.
+\end{itemize}
+
+\textbf{Desktop app:} download \texttt{GtR-Search.exe} again from\newline
+\url{https://github.com/aetcheverry/gtr-search/releases/latest} and replace the old file.
+
+\textbf{Python script and Claude connector:}
+
+\begin{cmd}
+conda activate gtr-search
+cd %USERPROFILE%\code\gtr-search
+git pull
+pip install -r requirements-mcp.txt
+\end{cmd}
+
+The last line is only needed for the connector, and changes nothing if nothing is new. Then
+quit Claude Desktop from the system tray, start it again, and use a \textbf{new chat}. Chats
+opened before an update keep the old tool descriptions and may fail.
+
+% ======================================================================
+\Needspace{10\baselineskip}\section{Troubleshooting}
+
+\rowcolors{2}{white}{codebg}
+\begin{xltabular}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.4cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+\sffamily\bfseries What you see & \sffamily\bfseries What to do \\
+\midrule
+\endhead
+``Windows protected your PC'' when starting the app &
+Click \ui{More info}, then \ui{Run anyway}. If the laptop blocks it, use
+\texttt{python gtr\_gui.py} (Sections~3--4). \\
+\texttt{'git' is not recognized}, ``Python was not found'', or
+\texttt{No module named \ldots} &
+You are in the wrong window or environment. Open the \ui{Anaconda Prompt} and run
+\texttt{conda activate gtr-search}. \\
+\texttt{can't open file \ldots gtr\_search.py} &
+You are in the wrong folder. Run \texttt{cd \%USERPROFILE\%\textbackslash
+code\textbackslash gtr-search}. \\
+A message about accepting Terms of Service while creating the environment &
+The \texttt{-c conda-forge -{}-override-channels} part was left out. Run the Step~4 command
+again exactly as shown (if asked, first run \texttt{conda env remove -n gtr-search}). \\
+\texttt{Give at least one search term} &
+Put your terms in double quotes after \texttt{gtr\_search.py}, e.g.
+\texttt{python gtr\_search.py "dark matter"}. \\
+\texttt{No results} or very few &
+Use shorter terms, remove a filter, or check spellings of filter values with
+\texttt{-{}-list-values}. \\
+The version check says it \emph{could not check} &
+GitHub could not be reached (no internet, or a firewall). Searches still work. \\
+\texttt{error: argument \ldots invalid choice} or \texttt{Unknown value band} &
+A value is misspelt. Values are case-sensitive; see the Options table. \\
+A search seems slow &
+Normal the first time (about half a second per project). Later searches reuse the saved
+lookups. Use \texttt{-{}-quick} for a fast look. \\
+\texttt{HTTP 429} or retry messages &
+GtR is asking for a pause; the script slows down by itself. Wait for it. \\
+The setup script says Claude Desktop is running &
+Quit it from the system tray (right-click, \ui{Quit}) and run the script again. \\
+The setup script finds no settings file &
+Open Claude Desktop once, quit it from the tray, and run the script again. \\
+The GtR tools are missing in Claude Desktop &
+Check the entry with \texttt{python add\_to\_claude\_desktop.py -{}-show}, start a new chat
+that runs on this computer, and see the log (last row). \\
+Claude says it has no GtR access or suggests ``connectors'' &
+The chat runs in the cloud. Start a new chat that runs on this computer. \\
+Claude says the CSV was \emph{not saved} &
+No export folder is set. Tell Claude a folder, or set one (Step~7, \texttt{-{}-export-dir}). \\
+GtR tools fail in a chat that worked before an update &
+Start a new chat (the old one has the old tool descriptions). \\
+\texttt{git pull} refuses because of local changes &
+You (or an editor) changed a file in the folder. Send Alvaro Etcheverry-Berrios the output of
+\texttt{git status}. \\
+The connector never appears, on a university-managed Claude account &
+Your organisation may have disabled programs that run on your computer. Ask whoever
+manages Claude for your organisation. \\
+Anything else &
+Send Alvaro the end of the log file
+\texttt{\%LOCALAPPDATA\%\textbackslash Claude\textbackslash logs\textbackslash mcp-server-gtr-search.log}
+(type it into the File Explorer address bar to open the folder). \\
+\bottomrule
+\end{xltabular}
+
+% ======================================================================
+\section{Removing it}
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item Desktop app: delete \texttt{GtR-Search.exe}.
+  \item Disconnect Claude Desktop: quit it from the tray, then in the Anaconda Prompt run
+        the commands below. Other connectors are kept.
+\begin{cmd}
+conda activate gtr-search
+cd %USERPROFILE%\code\gtr-search
+python add_to_claude_desktop.py --remove
+\end{cmd}
+  \item Remove the software: run \texttt{conda deactivate}, then \texttt{conda env remove
+        -n gtr-search}, and delete the folder \fpath{%USERPROFILE%\code\gtr-search}.
+  \item Saved lookups, settings and results: delete the folder \texttt{Documents\textbackslash GtR~Search}
+        (and any CSV files you exported).
+\end{enumerate}
+
+\end{document}
