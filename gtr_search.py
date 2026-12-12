@@ -3,14 +3,17 @@ Search UKRI Gateway to Research (GtR) for projects and save the results as a CSV
 Uses the GtR API v3 (https://gtr.ukri.org/api/v3, launched November 2026).
 
 Usage (Python 3.8+, standard library only):
-    python gtr_search.py
-    python gtr_search.py "single-molecule conductance" "host-guest sensing"
-    python gtr_search.py "heavy metal sensor water" --funder "EPSRC,Innovate UK" --since 2018
-    python gtr_search.py "water sensor" --funder "Innovate UK" --region "North West" --status active
-    python gtr_search.py --compare gtr_2026-10-20_a.csv gtr_2026-10-27_b.csv
+    python gtr_search.py "exoplanet atmospheres" "radio telescope"
+    python gtr_search.py "housing affordability" --funder ESRC --since 2018
+    python gtr_search.py "earth observation" --funder "Innovate UK" --region "South West" --status active
+    python gtr_search.py "dark matter" --keywords "dark matter,cosmology,detector"
+    python gtr_search.py "dark matter" --compare gtr_2026-10-20_a.csv gtr_2026-10-27_b.csv
+    python gtr_search.py --version
+
+At least one search term is needed (or default terms in gtr_defaults.json, see below).
 
 Which projects are fetched (filters are applied by GtR, so excluded projects cost nothing):
-    --funder LIST     funders, comma-separated; "all" for every funder (default EPSRC)
+    --funder LIST     funders, comma-separated; "all" for every funder (default all)
     --status S        active, closed or both (default both)
     --since YEAR      projects starting in or after YEAR
     --until YEAR      projects starting in or before YEAR
@@ -23,8 +26,9 @@ Which projects are fetched (filters are applied by GtR, so excluded projects cos
 What happens to them:
     --sort S          CSV order: score, recent, ending, value or gtr (GtR's order)
     --score / --no-score   switch keyword scoring on or off (default USE_SCORING)
-    --keywords LIST   keywords for the relevance score (whole words only)
-    --exclude LIST    phrases to ignore when scoring, e.g. "gap junction"
+    --keywords LIST   keywords for the relevance score (whole words only; default:
+                      the words of the search terms)
+    --exclude LIST    phrases to ignore when scoring, e.g. "star rating"
     --no-coi          leave out co-investigators
     --quick           skip the per-project detail lookups (no abstract, co-investigators,
                       score or postcode; much faster)
@@ -34,6 +38,17 @@ What happens to them:
     --refresh         ignore the disk cache
     --list-values     show the funders, categories, regions etc. GtR has for these terms
                       and filters, with counts, then stop (no CSV)
+    --version         show the installed version and whether a newer release exists
+    --no-update-check skip the once-a-day check for a newer release
+
+Personal defaults (optional): a file gtr_defaults.json in Documents\\GtR Search, e.g.
+    {"terms": ["dark matter"], "keywords": ["cosmology", "detector"],
+     "exclude": ["star rating"], "funder": "STFC,EPSRC"}
+Any of the four keys may be left out. Without the file there are no default terms,
+keywords or ignored phrases, and every funder is searched.
+
+Once a day (at most) the script asks GitHub whether a newer release exists and says so at
+the end of a run. Nothing about the user or the search is sent.
 
 Run python gtr_search.py -h for the full list. Lookups are cached in gtr_cache_v3.json.
 No registration or API key is needed. GtR allows 10 requests per second; the script
@@ -45,10 +60,13 @@ Use from other programs (the GUI and the MCP connector):
     collect(args)      # search only, no CSV; returns the records
     score_rows(rows, keywords, exclude)            # rescore records without API calls
     data_dir()         # Documents\\GtR Search, shared by the GUI and the connector
+    personal_defaults()            # contents of gtr_defaults.json, if any
+    keywords_from_terms(terms)     # scoring keywords used when none are given
+    check_for_update(force=False)  # {"status", "current", "latest", "url", "how"}
 Messages go through log(); set_logger() redirects them. A program that uses stdout
 for something else (the MCP connector) must redirect them, e.g. to stderr.
 """
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 import argparse
 import csv
@@ -65,32 +83,22 @@ import urllib.request
 
 # ---------------------------------------------------------------- settings
 
-DEFAULT_TERMS = [
-    "single-molecule conductance",
-    "molecular electronics sensor",
-    "single molecule junction",
-    "supramolecular sensor",
-    "host-guest sensing",
-    "molecular recognition electrical detection",
-]
-DEFAULT_FUNDERS = "EPSRC"
+# Built-in defaults are deliberately empty/neutral; personal ones go in gtr_defaults.json
+# (see personal_defaults()).
+DEFAULT_TERMS = []
+DEFAULT_FUNDERS = "all"
 DEFAULT_STATUS = "both"       # active, closed or both
 DEFAULT_FETCH = "relevance"   # relevance, recent, ending or value
 DEFAULT_SORT = None           # None = "score" with scoring on, "gtr" with scoring off
 DEFAULT_PAGES = 2
 PAGE_SIZE = 100               # results per page requested from GtR (falls back to 20 if refused)
 USE_SCORING = True            # set to False to skip keyword scoring by default
-DEFAULT_KEYWORDS = [
-    "junction", "break junction", "STM", "conductance", "host-guest",
-    "supramolecular", "macrocycle", "recognition", "sensor",
-]
-# Phrases ignored before scoring, so their words don't count as keyword hits
-# ("gap junction" no longer scores for "junction"). Plurals are covered automatically.
-EXCLUDE_PHRASES = [
-    "gap junction", "tight junction", "adherens junction", "neuromuscular junction",
-    "cell junction", "skin conductance", "membrane conductance",
-    "p-n junction", "pn junction", "Josephson junction", "magnetic tunnel junction",
-]
+DEFAULT_KEYWORDS = []         # empty: the words of the search terms are used
+EXCLUDE_PHRASES = []          # phrases ignored before scoring, e.g. ["star rating"]
+DEFAULTS_FILE = "gtr_defaults.json"
+# Words left out when search terms are turned into scoring keywords
+STOPWORDS = {"a", "an", "and", "as", "at", "by", "for", "from", "in", "into", "of", "on",
+             "or", "the", "to", "with", "via", "using", "based", "new", "novel", "towards"}
 # Person links on an award whose rel or relName matches this are treated as
 # co-investigators. API v3 uses PROJECT_CO_LEAD_UK ("Project co-lead (UK)");
 # the pattern also catches international co-leads and older CoI labels.
@@ -106,6 +114,11 @@ PAUSE_DETAIL = 0.2            # after each award or organisation lookup
 SLOWDOWN_STEP = 1.5           # pauses are multiplied by this after each 429 ...
 SLOWDOWN_MAX = 4.0            # ... up to this many times their starting length
 
+REPO = "aetcheverry/gtr-search"
+RELEASES_URL = f"https://github.com/{REPO}/releases/latest"
+RELEASE_API = f"https://api.github.com/repos/{REPO}/releases/latest"
+UPDATE_CHECK_FILE = "update_check.json"
+UPDATE_CHECK_HOURS = 24
 API = "https://gtr.ukri.org/api/v3"
 SITE = "https://gtr.ukri.org"
 HEADERS = {"Accept": "application/json", "User-Agent": "gtr_search.py (research landscape script)"}
@@ -167,6 +180,130 @@ def data_dir(create=True):
 def shared_cache_file():
     """The lookup cache in the shared folder."""
     return os.path.join(data_dir(), CACHE_FILE)
+
+
+_personal = None
+
+
+def personal_defaults(reload=False):
+    """The user's own defaults from Documents\\GtR Search\\gtr_defaults.json, if the file
+    exists: {"terms": [...], "keywords": [...], "exclude": [...], "funder": "..."}; each key
+    optional. Returns {} when there is no file. A broken file is reported and ignored."""
+    global _personal
+    if _personal is not None and not reload:
+        return _personal
+    _personal = {}
+    path = os.path.join(data_dir(create=False), DEFAULTS_FILE)
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8-sig") as f:
+                raw = json.load(f)
+            for key in ("terms", "keywords", "exclude"):
+                v = raw.get(key)
+                if isinstance(v, str):
+                    v = split_list(v)
+                if isinstance(v, list):
+                    _personal[key] = [str(x).strip() for x in v if str(x).strip()]
+            if isinstance(raw.get("funder"), str) and raw["funder"].strip():
+                _personal["funder"] = raw["funder"].strip()
+        except (OSError, ValueError, AttributeError) as e:
+            log(f"Note: could not read {path} ({e}); ignoring it.")
+    return _personal
+
+
+def keywords_from_terms(terms):
+    """Scoring keywords made from the search terms: their words, without short and very
+    common ones, each once."""
+    out = []
+    for term in terms or []:
+        for w in re.split(r"[\s,;]+", term.lower()):
+            w = w.strip("\"'()[].")
+            if len(w) > 2 and w not in STOPWORDS and w not in out:
+                out.append(w)
+    return out
+
+
+def default_keywords(terms):
+    """Keywords used when none are given: personal defaults, else the words of the terms."""
+    return personal_defaults().get("keywords") or DEFAULT_KEYWORDS or keywords_from_terms(terms)
+
+
+def default_exclude():
+    return personal_defaults().get("exclude") or list(EXCLUDE_PHRASES)
+
+
+# ---------------------------------------------------------------- update check
+
+def _version_tuple(v):
+    nums = re.findall(r"\d+", str(v or ""))
+    return tuple(int(n) for n in nums[:3]) if nums else ()
+
+
+def how_to_update():
+    """Instructions that fit the way this copy is installed."""
+    if getattr(sys, "frozen", False):
+        return f"Download the new GtR-Search.exe from {RELEASES_URL} and replace the old file."
+    here = os.path.dirname(os.path.abspath(__file__))
+    if os.path.isdir(os.path.join(here, ".git")):
+        return (f"In the Anaconda Prompt: cd \"{here}\" then git pull "
+                "(and restart Claude Desktop if you use the connector).")
+    return f"Download the new version from {RELEASES_URL}."
+
+
+def check_for_update(force=False, timeout=3):
+    """Compare this version with the latest GitHub release, at most once a day unless
+    force=True. Never raises. Returns {"status": "up_to_date" | "update_available" |
+    "could_not_check", "current", "latest", "url", "how", "checked"}."""
+    result = {"status": "could_not_check", "current": __version__, "latest": None,
+              "url": RELEASES_URL, "how": how_to_update(), "checked": None}
+    path = None
+    cached = {}
+    try:
+        path = os.path.join(data_dir(), UPDATE_CHECK_FILE)
+        with open(path, encoding="utf-8") as f:
+            cached = json.load(f)
+    except (OSError, ValueError):
+        cached = {}
+    latest, checked = cached.get("latest"), cached.get("checked")
+    fresh = False
+    if checked and not force:
+        try:
+            age = datetime.datetime.now() - datetime.datetime.fromisoformat(checked)
+            fresh = age < datetime.timedelta(hours=UPDATE_CHECK_HOURS)
+        except ValueError:
+            fresh = False
+    if not fresh:
+        try:
+            req = urllib.request.Request(RELEASE_API, headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": f"gtr_search/{__version__} (update check)"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data = json.load(r)
+            latest = str(data.get("tag_name") or "").lstrip("vV") or None
+            checked = datetime.datetime.now().isoformat(timespec="seconds")
+            if path and latest:
+                try:
+                    with open(path, "w", encoding="utf-8") as f:
+                        json.dump({"latest": latest, "checked": checked,
+                                   "url": data.get("html_url") or RELEASES_URL}, f)
+                except OSError:
+                    pass
+        except Exception:
+            if not latest:
+                return result
+    result.update(latest=latest, checked=checked)
+    if latest:
+        newer = _version_tuple(latest) > _version_tuple(__version__)
+        result["status"] = "update_available" if newer else "up_to_date"
+    return result
+
+
+def update_message(info):
+    """One or two lines for the user, or "" when up to date / unknown."""
+    if info.get("status") != "update_available":
+        return ""
+    return (f"A newer version of GtR Search is available ({info['latest']}; you have "
+            f"{info['current']}).\n  {info['how']}")
 
 
 # ---------------------------------------------------------------- output, stopping
@@ -474,9 +611,14 @@ def make_scorer(keywords, exclude=()):
 
 def score_rows(rows, keywords=None, exclude=None):
     """Set score and matched_keywords on each record (in place) from its title and abstract.
-    None means the defaults (DEFAULT_KEYWORDS, EXCLUDE_PHRASES). No API calls."""
-    scorer = make_scorer(DEFAULT_KEYWORDS if keywords is None else keywords,
-                         EXCLUDE_PHRASES if exclude is None else exclude)
+    keywords=None: personal defaults, else the words of each record's search terms.
+    exclude=None: personal defaults, else none. No API calls."""
+    if keywords is None:
+        terms = []
+        for r in rows:
+            terms += [t.strip() for t in r.get("search_term", "").split(";")]
+        keywords = default_keywords(terms)
+    scorer = make_scorer(keywords, default_exclude() if exclude is None else exclude)
     for r in rows:
         r["score"], r["matched_keywords"] = scorer(r.get("title", ""), r.get("abstract", ""))
     return rows
@@ -551,8 +693,9 @@ def build_parser():
     ap = argparse.ArgumentParser(description="Search UKRI Gateway to Research (API v3) and save a CSV.")
     ap.add_argument("terms", nargs="*", help="search terms (default: the built-in list)")
     g = ap.add_argument_group("which projects are fetched (filtered by GtR)")
-    g.add_argument("--funder", default=DEFAULT_FUNDERS,
-                   help='funders, comma-separated, e.g. "EPSRC,Innovate UK"; "all" for every funder')
+    g.add_argument("--funder", default=None,
+                   help='funders, comma-separated, e.g. "ESRC,Innovate UK"; "all" for every funder '
+                        '(default: all, or "funder" in gtr_defaults.json)')
     g.add_argument("--status", choices=list(STATUSES), default=DEFAULT_STATUS,
                    help=f"project status (default {DEFAULT_STATUS})")
     g.add_argument("--since", type=int, metavar="YEAR", help="projects starting in or after YEAR")
@@ -570,9 +713,10 @@ def build_parser():
                    help="score by keywords" + (" (default)" if USE_SCORING else ""))
     o.add_argument("--no-score", dest="score", action="store_false",
                    help="skip keyword scoring" + ("" if USE_SCORING else " (default)"))
-    o.add_argument("--keywords", help="comma-separated relevance keywords")
+    o.add_argument("--keywords", help="comma-separated relevance keywords (default: the words of the "
+                                      "search terms, or \"keywords\" in gtr_defaults.json)")
     o.add_argument("--exclude", help="comma-separated phrases to ignore when scoring "
-                                     "(replaces the EXCLUDE_PHRASES list)")
+                                     "(default: none, or \"exclude\" in gtr_defaults.json)")
     o.add_argument("--no-coi", action="store_true", help="leave out co-investigators")
     o.add_argument("--quick", action="store_true",
                    help="skip per-project lookups: no abstract, co-investigators, score or postcode")
@@ -583,11 +727,26 @@ def build_parser():
     o.add_argument("--list-values", action="store_true",
                    help="list the funders, categories, regions etc. GtR has for these terms and "
                         "filters, with counts, then stop (no CSV)")
+    o.add_argument("--version", action="store_true",
+                   help="show the installed version and whether a newer release exists, then stop")
+    o.add_argument("--no-update-check", action="store_true",
+                   help="don't check GitHub for a newer release")
     return ap
 
 
 def finalise_args(args):
     """Check option combinations and fill in dependent defaults. Raises ValueError."""
+    mine = personal_defaults()
+    args.terms = [t.strip() for t in (args.terms or []) if t and t.strip()]
+    args.using_defaults = False
+    if not args.terms:
+        args.terms = list(mine.get("terms") or DEFAULT_TERMS)
+        args.using_defaults = bool(args.terms)
+    if not args.terms:
+        raise ValueError('Give at least one search term, e.g. python gtr_search.py "dark matter" '
+                         '"gravitational waves"')
+    if not args.funder:
+        args.funder = mine.get("funder") or DEFAULT_FUNDERS
     bad = [a for a in split_list(args.amount) if a not in AMOUNTS]
     if bad:
         raise ValueError(f"Unknown value band(s) {', '.join(bad)}; use {', '.join(AMOUNTS)}")
@@ -608,6 +767,16 @@ def finalise_args(args):
 def parse_args():
     ap = build_parser()
     args = ap.parse_args()
+    if args.version:
+        print(f"GtR Search {__version__}")
+        info = check_for_update(force=True)
+        if info["status"] == "update_available":
+            print(update_message(info))
+        elif info["status"] == "up_to_date":
+            print("This is the latest version.")
+        else:
+            print("Could not check for a newer version (no connection to GitHub).")
+        sys.exit(0)
     try:
         return finalise_args(args)
     except ValueError as e:
@@ -619,6 +788,7 @@ def make_args(**options):
     connector). Takes the same names as the command-line options, e.g.
     make_args(terms=[...], funder="all", status="active"), plus cache_file."""
     args = build_parser().parse_args([])
+    args.terms = None
     for key, value in options.items():
         if not hasattr(args, key) and key not in ("cache_file",):
             raise TypeError(f"Unknown option: {key}")
@@ -628,7 +798,7 @@ def make_args(**options):
 
 def build_filters(args):
     filters = {}
-    if args.funder.strip().lower() not in ("", "all"):
+    if (args.funder or "all").strip().lower() not in ("", "all"):
         filters["funder"] = split_list(args.funder)
     if STATUSES[args.status]:
         filters["status"] = STATUSES[args.status]
@@ -780,8 +950,10 @@ def collect(args, progress=None, stop=None):
     plus award_id, lead_org_id, lead_person_id, co_investigator_list and partner_list.
     Raises FileNotFoundError if a comparison file is missing."""
     _begin(stop)
-    using_defaults = not args.terms
-    terms = args.terms or DEFAULT_TERMS
+    using_defaults = getattr(args, "using_defaults", False)
+    terms = args.terms
+    if not terms:
+        raise ValueError("Give at least one search term.")
     filters = build_filters(args)
     out = {"rows": [], "terms": terms, "using_defaults": using_defaults, "filters": filters,
            "dropped": 0, "stopped": False, "stopped_early": False, "compared": False,
@@ -835,8 +1007,9 @@ def collect(args, progress=None, stop=None):
         cache.save()
 
     if args.score:
-        keywords = split_list(args.keywords) if args.keywords else DEFAULT_KEYWORDS
-        exclude = split_list(args.exclude) if args.exclude is not None else EXCLUDE_PHRASES
+        keywords = split_list(args.keywords) if args.keywords else default_keywords(terms)
+        exclude = split_list(args.exclude) if args.exclude is not None else default_exclude()
+        out["keywords"], out["exclude"] = keywords, exclude
         score_rows(done, keywords, exclude)
     out["rows"] = done
     return out
@@ -858,7 +1031,7 @@ def run(args, progress=None, stop=None):
 
     if args.list_values:
         _begin(stop)
-        terms = args.terms or DEFAULT_TERMS
+        terms = args.terms
         filters = build_filters(args)
         log("Filters:", describe_filters(filters))
         try:
@@ -900,6 +1073,8 @@ def run(args, progress=None, stop=None):
         result["new"] = sum(r["new"] == "yes" for r in done)
         msg += f"; {result['new']} new since the compared files"
     log(msg + ".")
+    if args.score and not args.keywords and got.get("keywords"):
+        log("  Scored with: " + ", ".join(got["keywords"]) + "  (set your own with --keywords)")
     if got["person_rels"] and _logger is print:   # diagnostics for the command line only
         log("  Person link types seen:", ", ".join(sorted(got["person_rels"])))
     if (_logger is print and not args.quick and not args.no_coi and done
@@ -919,6 +1094,10 @@ def main():
         sys.exit(str(e))
     except KeyboardInterrupt:
         sys.exit("\nStopped before any projects were looked up; no file written.")
+    if not args.no_update_check:
+        msg = update_message(check_for_update())
+        if msg:
+            log("\n" + msg)
 
 
 if __name__ == "__main__":

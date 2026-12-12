@@ -19,3 +19,9 @@ build/
 dist/
 *.spec
 *.exe
+
+# LaTeX build files
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc

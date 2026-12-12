@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, ttk
 from tkinter.scrolledtext import ScrolledText
 
@@ -57,13 +58,13 @@ GtR Search looks up funded projects on UKRI's Gateway to Research (gtr.ukri.org)
 
 1  Search terms
 Type one search term per line. Each line is a separate search; the results are combined and duplicates removed.
-•  Use short phrases of two or three words, e.g. "molecular junction", "break junction", "water quality". GtR matches the words in each term quite strictly, so several short terms find more than one long one.
+•  Use short phrases of two or three words, e.g. "exoplanet atmospheres", "radio telescope", or "housing affordability", "youth unemployment". GtR matches the words in each term quite strictly, so several short terms find more than one long one.
 •  No quotation marks, AND/OR or wildcards are needed.
-•  "Use default terms" fills in the built-in list.
+•  "Use my default terms" (shown only if you have a gtr_defaults.json file) fills in your own list.
 
 2  Filters
 GtR applies these before sending results, so a narrow search is also a fast one.
-•  Funders: tick the councils you want, or "All funders".
+•  Funders: "All funders" (the default), or untick it and tick the councils you want.
       EPSRC – engineering and physical sciences
       BBSRC – biotechnology and biological sciences
       MRC – medical research
@@ -89,21 +90,22 @@ GtR applies these before sending results, so a narrow search is also a fast one.
 
 4  Scoring
 Each project gets a score for how well it matches your keywords: 2 points if a keyword is in the title, 1 if it is in the abstract. Rows are then sorted with the best matches first.
-•  Keywords: one per line. Whole words only; plurals are matched automatically ("sensor" also finds "sensors", but not "sensory"). Hyphens and spaces count as the same ("host-guest" = "host guest").
-•  Ignore these phrases: removed from the text before scoring, to stop false matches, e.g. "gap junction" so that "junction" does not score for cell biology.
+•  Keywords: one per line. Whole words only; plurals are matched automatically ("telescope" also finds "telescopes", but not "telescopic"). Hyphens and spaces count as the same ("real-time" = "real time"). Leave the box empty to score with the words of your search terms.
+•  Ignore these phrases: removed from the text before scoring, to stop false matches, e.g. "star rating" so that "star" does not score for hotel reviews.
 •  Untick "Score by keywords" to keep GtR's own ranking.
 
 Available values
 "Show available values" asks GtR which funders, award types and regions occur for your search terms and filters, with the number of projects for each. It takes a few seconds and writes no file. Use it to check spelling for the "Other" award type box, or to see where the projects for a topic sit.
 
 Results
-Results are saved in the output folder with a dated name such as gtr_2026-11-11_water-quality-plus2.csv; existing files are never overwritten. "Open results" opens the last file in Excel; "Open folder" shows the folder.
+Results are saved in the output folder with a dated name such as gtr_2026-12-14_exoplanet-atmospheres-plus1.csv; existing files are never overwritten. "Open results" opens the last file in Excel; "Open folder" shows the folder.
 Columns include grant reference, title, lead person (pi), co-investigators, lead organisation and department, status, start and end dates, value in £, funder, abstract, a link to the GtR page, the keyword score, project partners and the lead organisation's region and postcode.
 
 Good to know
 •  The first run of a search is the slowest: each project is looked up once and remembered, so later runs are much faster.
 •  Stop is safe: the projects looked up so far are saved to the spreadsheet.
 •  Some GtR records list no co-investigators even when the grant had them, and PhD studentships have no lead person.
+•  Updates: when a newer version exists, a notice with a Download button appears at the bottom of the window. The app asks GitHub at most once a day and sends nothing about you or your searches.
 •  GtR data is published by UKRI under the Open Government Licence v3.0.
 """
 
@@ -112,28 +114,7 @@ Good to know
 
 def documents_folder():
     """The user's Documents folder (follows OneDrive redirection on Windows)."""
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            from ctypes import wintypes
-            from uuid import UUID
-
-            class GUID(ctypes.Structure):
-                _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD),
-                            ("Data3", wintypes.WORD), ("Data4", wintypes.BYTE * 8)]
-
-            uid = UUID("{FDD39AD0-238F-46AF-ADB4-6C85480369C7}")   # FOLDERID_Documents
-            guid = GUID(uid.time_low, uid.time_mid, uid.time_hi_version,
-                        (wintypes.BYTE * 8).from_buffer_copy(uid.bytes[8:]))
-            path = ctypes.c_wchar_p()
-            if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None,
-                                                         ctypes.byref(path)) == 0:
-                folder = path.value
-                ctypes.windll.ole32.CoTaskMemFree(path)
-                return folder
-        except Exception:
-            pass
-    return os.path.join(os.path.expanduser("~"), "Documents")
+    return gs.documents_folder()
 
 
 APP_DIR = os.path.join(documents_folder(), APP_NAME)
@@ -234,6 +215,8 @@ class App:
         self.apply_settings(load_settings())
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.after(100, self.poll)
+        threading.Thread(target=lambda: self.queue.put(("update", gs.check_for_update())),
+                         daemon=True).start()
 
     # ------------------------------------------------------------ tabs
 
@@ -241,16 +224,18 @@ class App:
         f = ttk.Frame(self.notebook, padding=12)
         self.notebook.add(f, text="1  Search terms")
         ttk.Label(f, text="Search terms – one per line").grid(row=0, column=0, sticky="w")
-        hint(f, "Short phrases of two or three words work best, e.g. molecular junction, break junction, "
-                "water quality. Each line is searched separately and the results are combined. "
+        hint(f, "Short phrases of two or three words work best, e.g. exoplanet atmospheres, radio telescope, "
+                "housing affordability. Each line is searched separately and the results are combined. "
                 "No quotation marks or AND/OR needed.", wrap=800, row=1, column=0, columnspan=2,
              sticky="w", pady=(0, 6))
         self.terms = LinesBox(f, height=14, width=60)
         self.terms.grid(row=2, column=0, sticky="nsew")
         side = ttk.Frame(f)
         side.grid(row=2, column=1, sticky="n", padx=(10, 0))
-        ttk.Button(side, text="Use default terms",
-                   command=lambda: self.terms.set_lines(gs.DEFAULT_TERMS)).grid(row=0, column=0, sticky="ew")
+        mine = gs.personal_defaults()
+        if mine.get("terms"):
+            ttk.Button(side, text="Use my default terms",
+                       command=lambda: self.terms.set_lines(mine["terms"])).grid(row=0, column=0, sticky="ew")
         ttk.Button(side, text="Clear", command=lambda: self.terms.set_lines([])).grid(
             row=1, column=0, sticky="ew", pady=4)
         f.columnconfigure(0, weight=1)
@@ -275,7 +260,7 @@ class App:
                         command=self._funders_toggled).grid(row=0, column=0, columnspan=2, sticky="w")
         self.funder_vars, self.funder_checks = {}, []
         for i, (code, name) in enumerate(FUNDERS):
-            v = tk.BooleanVar(value=(code == "EPSRC"))
+            v = tk.BooleanVar(value=False)
             cb = ttk.Checkbutton(lf, text=code, variable=v)
             cb.grid(row=1 + i // 2, column=i % 2, sticky="w", padx=(0, 16))
             self.funder_vars[code] = v
@@ -413,19 +398,23 @@ class App:
              pady=(0, 8))
         ttk.Label(f, text="Keywords – one per line").grid(row=2, column=0, sticky="w")
         ttk.Label(f, text="Ignore these phrases – one per line").grid(row=2, column=1, sticky="w", padx=(12, 0))
-        hint(f, "Whole words only; plurals are matched automatically ('sensor' finds 'sensors', not "
-                "'sensory'). Hyphens and spaces count as the same.", wrap=400, row=3, column=0, sticky="w")
-        hint(f, "Removed before scoring to stop false matches, e.g. 'gap junction' so that 'junction' "
-                "does not score for cell biology.", wrap=400, row=3, column=1, sticky="w", padx=(12, 0))
+        hint(f, "Whole words only; plurals are matched automatically ('telescope' finds 'telescopes'). "
+                "Leave empty to score with the words of your search terms.", wrap=400, row=3, column=0,
+             sticky="w")
+        hint(f, "Removed before scoring to stop false matches, e.g. 'star rating' so that 'star' "
+                "does not score for hotel reviews.", wrap=400, row=3, column=1, sticky="w", padx=(12, 0))
         self.keywords = LinesBox(f, height=12, width=36)
         self.keywords.grid(row=4, column=0, sticky="nsew", pady=4)
         self.exclude = LinesBox(f, height=12, width=36)
         self.exclude.grid(row=4, column=1, sticky="nsew", pady=4, padx=(12, 0))
-        ttk.Button(f, text="Reset to defaults",
-                   command=lambda: self.keywords.set_lines(gs.DEFAULT_KEYWORDS)).grid(row=5, column=0, sticky="w")
-        ttk.Button(f, text="Reset to defaults",
-                   command=lambda: self.exclude.set_lines(gs.EXCLUDE_PHRASES)).grid(row=5, column=1, sticky="w",
-                                                                                 padx=(12, 0))
+        mine = gs.personal_defaults()
+        ttk.Button(f, text="Use my defaults" if mine.get("keywords") else "Use the search terms' words",
+                   command=lambda: self.keywords.set_lines(
+                       mine.get("keywords") or gs.keywords_from_terms(self.terms.get_lines()))
+                   ).grid(row=5, column=0, sticky="w")
+        ttk.Button(f, text="Use my defaults" if mine.get("exclude") else "Clear",
+                   command=lambda: self.exclude.set_lines(mine.get("exclude") or [])
+                   ).grid(row=5, column=1, sticky="w", padx=(12, 0))
         f.columnconfigure(0, weight=1)
         f.columnconfigure(1, weight=1)
         f.rowconfigure(4, weight=1)
@@ -508,6 +497,13 @@ class App:
         self.log = ScrolledText(f, height=7, wrap="word", state="disabled",
                                 font=("Consolas", 9) if sys.platform == "win32" else None)
         self.log.grid(row=3, column=0, sticky="nsew", pady=(6, 0))
+        self.update_bar = ttk.Frame(f)              # shown only when a newer version exists
+        self.update_text = tk.StringVar()
+        ttk.Label(self.update_bar, textvariable=self.update_text, foreground="#9a4b00").grid(
+            row=0, column=0, sticky="w")
+        self.update_url = gs.RELEASES_URL
+        ttk.Button(self.update_bar, text="Download", command=lambda: webbrowser.open(self.update_url)).grid(
+            row=0, column=1, padx=8)
         f.columnconfigure(0, weight=1)
 
     # ------------------------------------------------------------ helpers
@@ -571,9 +567,10 @@ class App:
         }
 
     def apply_settings(self, s):
-        self.terms.set_lines(s.get("terms", gs.DEFAULT_TERMS))
-        self.all_funders.set(s.get("all_funders", False))
-        chosen = set(s.get("funders", ["EPSRC"]))
+        mine = gs.personal_defaults()
+        self.terms.set_lines(s.get("terms", mine.get("terms", [])))
+        self.all_funders.set(s.get("all_funders", True))
+        chosen = set(s.get("funders", []))
         for c, v in self.funder_vars.items():
             v.set(c in chosen)
         self._funders_toggled()
@@ -597,8 +594,8 @@ class App:
         for p in s.get("compare", []):
             self.compare_list.insert("end", p)
         self.score.set(s.get("score", gs.USE_SCORING))
-        self.keywords.set_lines(s.get("keywords", gs.DEFAULT_KEYWORDS))
-        self.exclude.set_lines(s.get("exclude", gs.EXCLUDE_PHRASES))
+        self.keywords.set_lines(s.get("keywords", mine.get("keywords", [])))
+        self.exclude.set_lines(s.get("exclude", mine.get("exclude", [])))
         self.out_dir.set(s.get("out_dir") or APP_DIR)
         if s.get("geometry"):
             try:
@@ -613,8 +610,8 @@ class App:
         terms = self.terms.get_lines()
         if not terms:
             self.notebook.select(0)
-            messagebox.showwarning(APP_NAME, "Add at least one search term (tab 1), or click "
-                                             "'Use default terms'.")
+            messagebox.showwarning(APP_NAME, "Add at least one search term (tab 1), for example "
+                                             "'exoplanet atmospheres'.")
             return None
         if self.all_funders.get():
             funder = "all"
@@ -654,7 +651,7 @@ class App:
             fetch=FETCH_LABELS.get(self.fetch.get(), "relevance"), pages=pages,
             sort=SORT_LABELS.get(self.sort.get()),
             score=self.score.get(), no_coi=not self.coi.get(), quick=self.quick.get(),
-            keywords=",".join(self.keywords.get_lines()) or None,
+            keywords=",".join(self.keywords.get_lines() or gs.keywords_from_terms(terms)) or None,
             exclude=",".join(self.exclude.get_lines()),
             compare=list(self.compare_list.get(0, "end")) or None,
             refresh=self.refresh.get(), out_dir=out_dir, cache_file=CACHE_FILE,
@@ -756,6 +753,13 @@ class App:
                     self.status_text.set(f"{i} of {n} projects  ·  about {mins}m{secs:02d}s left  ·  {short}")
                 elif kind == "done":
                     self.finished(msg[1])
+                elif kind == "update":
+                    info = msg[1]
+                    if info.get("status") == "update_available":
+                        self.update_text.set(f"A newer version of GtR Search is available: {info['latest']} "
+                                             f"(you have {info['current']}).")
+                        self.update_url = info.get("url") or gs.RELEASES_URL
+                        self.update_bar.grid(row=4, column=0, sticky="w", pady=(6, 0))
                 elif kind == "error":
                     self.set_running(False)
                     self.status_text.set("Stopped with an error.")
@@ -802,7 +806,8 @@ class App:
 
 def check_engine():
     """Make sure gtr_search.py is the version this window was written for."""
-    missing = [name for name in ("run", "make_args", "set_logger", "split_list") if not hasattr(gs, name)]
+    missing = [name for name in ("run", "make_args", "set_logger", "split_list", "check_for_update",
+                                 "personal_defaults", "keywords_from_terms") if not hasattr(gs, name)]
     if missing or not hasattr(gs, "__version__"):
         where = getattr(gs, "__file__", "gtr_search.py")
         root = tk.Tk()

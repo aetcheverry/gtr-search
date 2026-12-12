@@ -1,11 +1,14 @@
 # Builds GtR-Search.exe on a Windows machine at GitHub.
 # - Push a version tag (e.g. v1.0.0) to build it and attach it to a GitHub release.
-# - Or run it by hand from the Actions tab ("Run workflow"); the .exe is then under the run's Artifacts.
+# - Every push to main also runs the checks and builds the .exe (under the run's Artifacts).
+# - Or run it by hand from the Actions tab ("Run workflow").
+# A version tag must equal gtr_search.__version__ (tag v1.2.0 <-> __version__ = "1.2.0").
 name: Build Windows app
 
 on:
   push:
     tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +29,25 @@ jobs:
 
       - name: Check the scripts load
         run: python -c "import gtr_search, gtr_gui; print('gtr_search', gtr_search.__version__)"
+
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          v=$(python -c "import gtr_search; print(gtr_search.__version__)")
+          if [ "${GITHUB_REF_NAME}" != "v$v" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match gtr_search.__version__ ($v)"; exit 1
+          fi
+
+      - name: Open and close the app window
+        run: python -c "import tkinter as tk, gtr_gui; gtr_gui.check_engine(); r = tk.Tk(); a = gtr_gui.App(r); r.update(); r.destroy(); print('window OK')"
+
+      - name: Check the command line
+        shell: bash
+        run: |
+          out=$(python gtr_search.py --no-update-check 2>&1 || true)
+          echo "$out" | grep -q "Give at least one search term"
+          python gtr_search.py --version
 
       - name: Build GtR-Search.exe
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name "GtR-Search" gtr_gui.py

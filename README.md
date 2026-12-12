@@ -4,7 +4,7 @@ A command-line script that searches UKRI's [Gateway to Research](https://gtr.ukr
 
 It uses the GtR API v3 (launched November 2026). Plain Python 3.8+, standard library only, no API key.
 
-It comes in two forms:
+It comes in three forms. A step-by-step setup and user guide for colleagues (Windows, Anaconda, no GitHub account needed) is in [docs/gtr-search-guide.pdf](docs/gtr-search-guide.pdf).
 
 - **GtR Search app (Windows)**: a desktop window for people who don't use Python. Download `GtR-Search.exe` from the [Releases](../../releases) page and double-click it; nothing needs installing.
 - **`gtr_search.py`**: the command-line script, described from [Quick start](#quick-start) onwards.
@@ -29,7 +29,7 @@ The first time it runs, Windows may show "Windows protected your PC", because th
 
 `gtr_mcp.py` is a local MCP server: Claude Desktop starts it on your computer, and Claude can then search GtR, refine and rescore the results, read full awards, summarise the landscape (by funder, year, organisation, value), list project partners and companies, and save CSVs. It uses `gtr_search.py` underneath and shares the app's folder (`Documents\GtR Search`) and lookup cache.
 
-Tools: `search_awards`, `refine_results`, `get_awards`, `available_values`, `landscape_stats`, `partner_list`, `export_csv`. Results come back to Claude as compact tables with a short abstract snippet per project; each search is saved as a result set (`r1`, `r2`, ...) for 7 days so Claude can filter, page or rescore it without searching again.
+Tools: `search_awards`, `refine_results`, `get_awards`, `available_values`, `landscape_stats`, `partner_list`, `export_csv`, `list_searches`, `check_for_updates`. Results come back to Claude as compact tables with a short abstract snippet per project. Each search is saved and numbered ("search 1", "search 2", ...) for 7 days, so Claude can filter, page or re-rank it without searching again; the tools use the latest search unless told which one. Every tool takes a one-sentence `purpose`, so the approval prompt in Claude Desktop says in plain words what the call will do.
 
 **Setup** (Windows, Python 3.10 or later):
 
@@ -55,17 +55,17 @@ Limits you can change by asking Claude: rows shown (`limit`, default 30), GtR pa
 ## Quick start
 
 ```
-python gtr_search.py "molecular junction" "break junction"
+python gtr_search.py "exoplanet atmospheres" "radio telescope"
 ```
 
-With no search terms, it runs the built-in list in `DEFAULT_TERMS` at the top of the script. Results go to a dated file such as `gtr_2026-11-05_molecular-junction-plus1.csv`; existing files are never overwritten.
+At least one search term is needed. Results go to a dated file such as `gtr_2026-12-14_exoplanet-atmospheres-plus1.csv`; existing files are never overwritten. Every funder is searched unless you choose some with `--funder`.
 
 ## What it does
 
 1. Runs each search term against GtR, with the filters applied by GtR itself (funder, status, start year, region, grant category, value band).
 2. Removes duplicates and merges joint grants (the same title at several institutions) into one row, listing the other grant references in `other_refs`.
 3. For each project, looks up the abstract, co-investigators, lead department, project partners and lead organisation postcode.
-4. Scores each project against a keyword list (2 points for a title match, 1 for an abstract match, whole words only), ignoring phrases such as "gap junction" that cause false hits.
+4. Scores each project against a keyword list (2 points for a title match, 1 for an abstract match, whole words only), ignoring phrases you list that cause false hits (e.g. "star rating" when searching for stars). Without `--keywords`, the words of the search terms are used.
 5. Optionally flags projects not seen in earlier result files.
 6. Writes the CSV, sorted by score, date or value.
 
@@ -75,7 +75,7 @@ Which projects are fetched (GtR applies these filters, so excluded projects cost
 
 | Option | What it does |
 |---|---|
-| `--funder LIST` | Funders, comma-separated, e.g. `"EPSRC,Innovate UK"`; `all` for every funder (default EPSRC) |
+| `--funder LIST` | Funders, comma-separated, e.g. `"ESRC,Innovate UK"`; `all` for every funder (default all) |
 | `--status S` | `active`, `closed` or `both` (default both) |
 | `--since YEAR` / `--until YEAR` | Projects starting in or after / in or before a year |
 | `--region LIST` | Lead organisation regions, e.g. `"North West,Yorkshire and the Humber"` |
@@ -90,8 +90,8 @@ What happens to them:
 |---|---|
 | `--sort S` | CSV order: `score`, `recent`, `ending`, `value` or `gtr` (GtR's order) |
 | `--score` / `--no-score` | Switch keyword scoring on or off |
-| `--keywords LIST` | Keywords for the score (replaces `DEFAULT_KEYWORDS`) |
-| `--exclude LIST` | Phrases to ignore when scoring (replaces `EXCLUDE_PHRASES`) |
+| `--keywords LIST` | Keywords for the score (default: the words of the search terms) |
+| `--exclude LIST` | Phrases to ignore when scoring (default: none) |
 | `--no-coi` | Leave out co-investigators |
 | `--quick` | Skip the per-project lookups (no abstract, co-investigators, score or postcode); takes seconds |
 | `--compare FILES` | Add a `new` column (yes/no) against earlier result files, matched by grant reference or title |
@@ -99,18 +99,33 @@ What happens to them:
 | `--out-dir FOLDER` | Folder for the output file (default: current folder) |
 | `--refresh` | Ignore the cache and look everything up again |
 | `--list-values` | Show the funders, categories, regions etc. GtR has for these terms and filters, with counts, then stop (no CSV) |
+| `--version` | Show the installed version and whether a newer release exists |
+| `--no-update-check` | Skip the once-a-day check for a newer release |
 
-Defaults for most options can be changed at the top of the script. Run `python gtr_search.py -h` for the full list.
+Run `python gtr_search.py -h` for the full list.
+
+**Your own defaults.** To keep your usual terms, keywords, ignored phrases or funders, put a file `gtr_defaults.json` in `Documents\GtR Search` (any key may be left out):
+
+```json
+{"terms": ["dark matter", "gravitational waves"],
+ "keywords": ["dark matter", "cosmology", "detector"],
+ "exclude": ["star rating"],
+ "funder": "STFC,EPSRC"}
+```
+
+The script then runs your terms when none are given, and the desktop app offers "Use my default terms" and "Use my defaults". Options on the command line always win.
+
+**Updates.** At most once a day the script, the app and the connector ask GitHub whether a newer release exists (nothing about you or your searches is sent) and say so: at the end of a run, in a notice in the app window, or once per session in Claude.
 
 ## Allowed values
 
 To see the values GtR currently has for your own search, with counts, use `--list-values`. It makes one small request per term and writes no CSV:
 
 ```
-python gtr_search.py "water quality" "heavy metal" --funder all --list-values
+python gtr_search.py "housing affordability" "private rented sector" --list-values
 ```
 
-Add `--funder all` to see every funder; otherwise only the default funder (EPSRC) is counted. Other filters narrow the lists too, e.g. adding `--funder "Innovate UK"` shows only the categories and regions within Innovate UK.
+Filters narrow the lists, e.g. adding `--funder "Innovate UK"` shows only the categories and regions within Innovate UK.
 
 Values are case-sensitive and must be typed as shown. Put lists in double quotes and separate items with commas, e.g. `--region "North West,Wales"`. Several values in one option mean "any of these"; different options combine as "all of these".
 
@@ -183,22 +198,22 @@ The `category` column of any results file shows the values in use for your searc
 
 ## Examples
 
-Active Innovate UK projects in the North West, newest first:
+Active Innovate UK projects in the South West, newest first:
 
 ```
-python gtr_search.py "water quality" "heavy metal" "electrochemical sensor" --funder "Innovate UK" --region "North West" --status active --sort recent
+python gtr_search.py "earth observation" "satellite imaging" --funder "Innovate UK" --region "South West" --status active --sort recent
 ```
 
-Every funder, projects since 2018, flagging what is new since earlier runs:
+ESRC projects since 2018, ranked by your keywords, flagging what is new since earlier runs:
 
 ```
-python gtr_search.py "single-molecule conductance" "host-guest" --funder all --since 2018 --compare old_results.csv
+python gtr_search.py "housing affordability" "youth unemployment" --funder ESRC --since 2018 --keywords "housing,rent,affordability,inequality" --compare old_results.csv
 ```
 
-Fellowships in a field, with custom scoring keywords:
+Fellowships in a field:
 
 ```
-python gtr_search.py "spin crossover" "molecular magnetism" --funder all --category "Fellowship" --keywords "junction,spin crossover,single-molecule magnet,anisotropy"
+python gtr_search.py "dark matter" "gravitational waves" --category "Fellowship" --keywords "dark matter,gravitational wave,cosmology,detector"
 ```
 
 ## Output columns
