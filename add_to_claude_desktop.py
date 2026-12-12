@@ -4,9 +4,12 @@ Add the GtR Search connector (gtr_mcp.py) to Claude Desktop on Windows.
 Run it from the environment that has the MCP package installed, with Claude Desktop
 fully closed (quit it from the system tray first):
 
-    python add_to_claude_desktop.py            add or update the "gtr-search" entry
-    python add_to_claude_desktop.py --remove   take the entry out again
-    python add_to_claude_desktop.py --show     show where the config is and what it holds
+    python add_to_claude_desktop.py                      add or update the "gtr-search" entry
+    python add_to_claude_desktop.py --export-dir FOLDER  ... and set the default folder for
+                                                         CSV exports (otherwise Claude asks)
+    python add_to_claude_desktop.py --no-export-dir      remove the default export folder
+    python add_to_claude_desktop.py --remove             take the entry out again
+    python add_to_claude_desktop.py --show               show the config file and its servers
 
 It finds Claude Desktop's config file (the packaged app keeps it in
 %LOCALAPPDATA%\\Claude-Data\\claude_<id>\\, older installs in %APPDATA%\\Claude\\),
@@ -23,6 +26,7 @@ import subprocess
 import sys
 
 NAME = "gtr-search"
+EXPORT_ENV = "GTR_EXPORT_DIR"
 CONFIG_NAME = "claude_desktop_config.json"
 
 
@@ -70,6 +74,8 @@ def main():
     ap.add_argument("--remove", action="store_true", help="remove the gtr-search entry")
     ap.add_argument("--show", action="store_true", help="show the config file and its servers, change nothing")
     ap.add_argument("--config", help="path of claude_desktop_config.json, if it isn't found automatically")
+    ap.add_argument("--export-dir", metavar="FOLDER", help="default folder for CSV exports (created if needed)")
+    ap.add_argument("--no-export-dir", action="store_true", help="remove the default export folder")
     args = ap.parse_args()
 
     if args.config:
@@ -119,8 +125,20 @@ def main():
         sys.exit("The MCP package is not installed in this environment. Run "
                  "'pip install -r requirements-mcp.txt' first, then this script again.")
 
-    entry = {"command": sys.executable, "args": [server]}
     old = servers.get(NAME)
+    entry = {"command": sys.executable, "args": [server]}
+    env = dict((old or {}).get("env") or {})          # keep settings from an earlier run
+    if args.no_export_dir:
+        env.pop(EXPORT_ENV, None)
+    elif args.export_dir:
+        folder = os.path.abspath(os.path.expandvars(os.path.expanduser(args.export_dir.strip('"'))))
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as e:
+            sys.exit(f"Can't create the export folder {folder} ({e}). Nothing was changed.")
+        env[EXPORT_ENV] = folder
+    if env:
+        entry["env"] = env
     if old == entry:
         print(f"'{NAME}' is already set up in {path}; nothing changed.")
         return
@@ -129,6 +147,7 @@ def main():
     print(f"{'Updated' if old else 'Added'} '{NAME}' in {path}")
     print(f"  command: {entry['command']}")
     print(f"  args:    {entry['args'][0]}")
+    print(f"  CSV exports: {env.get(EXPORT_ENV) or 'no default folder; Claude will ask where to save'}")
     print(f"Backup of the previous file: {path}.bak")
     others = [n for n in servers if n != NAME]
     if others:

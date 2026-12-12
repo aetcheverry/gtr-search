@@ -36,6 +36,7 @@ Tools: `search_awards`, `refine_results`, `get_awards`, `available_values`, `lan
 1. In this folder: `pip install -r requirements-mcp.txt`
 2. Quit Claude Desktop from the system tray (right-click the icon, **Quit**).
 3. Run `python add_to_claude_desktop.py`. It finds Claude Desktop's config file (the packaged app keeps it in `%LOCALAPPDATA%\Claude-Data\claude_<id>\`), saves a `.bak` copy and adds a `gtr-search` entry that starts this environment's Python directly. Other servers are kept. `--show` prints the current entries; `--remove` takes the entry out again.
+   Add `--export-dir "C:\path\to\folder"` to set a default folder for CSV exports on this computer (run it again with a new folder to change it, or `--no-export-dir` to clear it). Without a default, Claude asks where to save each CSV; you can always name a folder in the chat instead.
 4. Start Claude Desktop and open a **new** chat that runs on this computer; the GtR tools appear in its tools menu.
 
 If the script can't find the config, pass its path with `--config`. The entry it writes looks like this:

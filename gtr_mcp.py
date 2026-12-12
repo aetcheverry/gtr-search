@@ -10,9 +10,11 @@ Needs gtr_search.py 1.1.0 or later in the same folder.
 
 Result sets (r1, r2, ...) and the lookup cache are kept in Documents\\GtR Search,
 shared with the desktop app. Result sets older than KEEP_DAYS are deleted at start-up.
+CSV exports go to the folder Claude is given, else to GTR_EXPORT_DIR (set in the Claude
+Desktop config entry by add_to_claude_desktop.py --export-dir); with neither, Claude asks.
 Messages go to stderr: stdout carries the connection to Claude.
 """
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 import datetime
 import functools
@@ -35,6 +37,7 @@ MAX_PAGES = 10
 DEFAULT_MAX_LOOKUPS = 150     # new (uncached) detail lookups per call
 MAX_LOOKUPS = 1000
 KEEP_DAYS = 7                 # result sets older than this are deleted at start-up
+EXPORT_ENV = "GTR_EXPORT_DIR"  # default export folder, set in the Claude Desktop config entry
 TITLE_CHARS = 80
 SNIPPET_WORDS = 22
 COMPANY_RE = re.compile(r"\b(ltd|limited|plc|llp|llc|inc|gmbh|ag|bv|sas|s\.?a\.?)\b\.?", re.I)
@@ -50,6 +53,8 @@ whether something has been funded, and find academic or industry partners.
   relevance, and get_awards for the full abstract of the ones that matter.
 - refine_results narrows, rescores or pages a result set without new GtR requests.
 - landscape_stats and partner_list summarise a result set; export_csv saves it for Excel.
+  If the user names a folder, pass it as out_dir. Otherwise export_csv uses the default
+  export folder; if none is set it saves nothing and you ask the user where to save.
 - Projects whose details are still pending (abstract not yet fetched, because of the
   per-call lookup cap) are scored on their title only; refine_results with
   fetch_details=true fetches the rest.
@@ -673,17 +678,44 @@ def partner_list(result_id: str, include_lead_companies: bool = True, companies_
     return "\n".join(lines)
 
 
+def default_export_dir():
+    """The export folder from the config entry (GTR_EXPORT_DIR), or None if not set."""
+    value = os.environ.get(EXPORT_ENV, "").strip().strip('"')
+    return os.path.expandvars(os.path.expanduser(value)) if value else None
+
+
+def unique_path(path):
+    base, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(path):
+        path, n = f"{base}_{n}{ext}", n + 1
+    return path
+
+
 @mcp.tool(structured_output=False, annotations=ADDITIVE)
 @tool_body
 def export_csv(result_id: str, out_dir: str | None = None) -> str:
-    """Save a result set as a CSV for Excel (same columns as the desktop app), in
-    Documents\\GtR Search unless out_dir is given. Existing files are never overwritten."""
+    """Save a result set as a CSV for Excel (same columns as the desktop app).
+
+    out_dir: folder to save in. Pass it when the user names a folder. Without it the
+    default export folder is used (set once per computer); if there is no default, nothing
+    is saved and you should ask the user which folder to use, then call again with out_dir.
+    Existing files are never overwritten; the folder is created if needed."""
     data = load_set(result_id)
-    folder = out_dir or gs.data_dir()
-    os.makedirs(folder, exist_ok=True)
+    folder = out_dir.strip().strip('"') if out_dir and out_dir.strip() else default_export_dir()
+    if not folder:
+        return ("Not saved: no default export folder is set on this computer. Ask the user which "
+                f"folder to save the CSV in, then call export_csv(result_id='{data['id']}', out_dir=...). "
+                "To set a default, the user can run: python add_to_claude_desktop.py --export-dir FOLDER")
+    folder = os.path.abspath(os.path.expandvars(os.path.expanduser(folder)))
+    try:
+        os.makedirs(folder, exist_ok=True)
+    except OSError as e:
+        raise ToolError(f"Can't use the folder {folder} ({e.strerror or e}). Ask the user for another one.")
     terms = (data.get("params") or {}).get("terms") or ["results"]
-    outfile = gs.default_outfile(terms, False, folder)
-    outfile = outfile[:-4] + f"_{data['id']}.csv"
+    date = datetime.date.today().isoformat()
+    slug = gs.slugify(terms[0]) + (f"-plus{len(terms) - 1}" if len(terms) > 1 else "")
+    outfile = unique_path(os.path.join(folder, f"gtr_{date}_{slug}_{data['id']}.csv"))
     rows = list(data["rows"])
     gs.sort_rows(rows, data.get("sort", "score"))
     gs.write_csv(rows, outfile)
@@ -691,6 +723,8 @@ def export_csv(result_id: str, out_dir: str | None = None) -> str:
     msg = f"Saved {len(rows)} projects from {data['id']} to {outfile}"
     if pending:
         msg += f" ({pending} without abstracts: details were pending)"
+    if not out_dir:
+        msg += " (default export folder)"
     return msg + "."
 
 
